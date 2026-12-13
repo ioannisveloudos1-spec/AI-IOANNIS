@@ -43,150 +43,133 @@ export const GreekFontSelectorModal: React.FC<GreekFontSelectorModalProps> = ({
   return (
     <div
       id="greek-font-selector-modal"
-      className="export-report-modal fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-2.5 sm:p-5 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
       style={{ zIndex: 100 }}
     >
       <div
-        className="relative w-full max-w-4xl bg-[#16130f] border border-[#3e3020] rounded-2xl shadow-[0_25px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[90vh]"
+        className="relative w-full max-w-4xl bg-[#16130f] border-2 border-[#c89b3c]/60 rounded-2xl sm:rounded-3xl shadow-[0_25px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-[#2d2419] bg-gradient-to-r from-[#1c1712] via-[#241c14] to-[#1c1712] shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#8a6825] to-[#c89b3c] p-[1.5px] shadow-md shadow-[#c89b3c]/20 flex items-center justify-center">
-              <div className="w-full h-full bg-[#18130e] rounded-[10px] flex items-center justify-center">
-                <Type className="w-5 h-5 text-[#e6c670]" />
-              </div>
+        {/* Modal Header: Clean & Compact */}
+        <div className="flex items-center justify-between px-3.5 sm:px-6 py-2.5 sm:py-3.5 border-b border-[#2d2419] bg-gradient-to-r from-[#1c1712] via-[#241c14] to-[#1c1712] shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#241c14] border border-[#c89b3c] flex items-center justify-center text-[#ffd700] shadow-sm shrink-0">
+              <Type className="w-4 h-4 text-[#e6c670]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base sm:text-lg font-serif font-bold text-[#f5ecd8]">
-                  Ελληνικές & Καλλιγραφικές Γραμματοσειρές
+                <h3 className="text-sm sm:text-base font-serif font-bold text-[#f5ecd8]">
+                  Επιλογή Γραμματοσειράς
                 </h3>
-                <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#2a2116] text-[#c89b3c] border border-[#4a3925] whitespace-nowrap">
-                  {ANCIENT_GREEK_FONTS.length} Στυλ
+                <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.2 rounded-full bg-[#2a2116] text-[#c89b3c] border border-[#4a3925] whitespace-nowrap">
+                  {ANCIENT_GREEK_FONTS.length}
                 </span>
               </div>
-              <p className="text-xs text-[#a69680] font-sans">
-                Επιλέξτε γραμματοσειρά και εύρος εφαρμογής σε όλες τις καρτέλες της εφαρμογής
+              <p className="text-[11px] text-[#a69680] font-sans hidden sm:block">
+                Επιλέξτε γραμματοσειρά για άμεση εφαρμογή σε όλη την εφαρμογή
               </p>
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 sm:p-2 rounded-lg bg-[#221b14] hover:bg-[#33281c] border border-[#3e3020] text-[#a69680] hover:text-[#f5ecd8] transition-colors cursor-pointer"
-            aria-label="Κλείσιμο"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {/* Active font pill in header for instant recognition */}
+            <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#14100c] border border-[#3a2d1d] text-xs">
+              <span className="text-[10px] text-[#c89b3c] uppercase font-bold">Ενεργή:</span>
+              <span className="font-bold text-[#f5ecd8]">{currentFont.name}</span>
+            </div>
+
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg bg-[#221b14] hover:bg-[#33281c] border border-[#3e3020] text-[#a69680] hover:text-[#f5ecd8] transition-colors cursor-pointer"
+              aria-label="Κλείσιμο"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Global vs Selective Scope Control */}
-        <div className="px-4 sm:px-6 py-2.5 bg-[#1a140e] border-b border-[#2d2419] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
-          <div className="flex items-center gap-1.5 text-xs text-[#c89b3c]">
-            <Globe className="w-4 h-4 text-[#ffd700]" />
-            <span className="font-semibold text-[#f5ecd8]">Εμβέλεια Εφαρμογής:</span>
+        {/* Compact Combined Controls Ribbon: Scope + Filters in a single harmonious bar */}
+        <div className="px-3 sm:px-6 py-2 bg-[#17130e] border-b border-[#2d2419] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          {/* Filter Pills */}
+          <div className="flex items-center gap-1 overflow-x-auto gold-scrollbar py-0.5 max-w-full">
+            <button
+              type="button"
+              onClick={() => setFilterCategory("all")}
+              className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 font-medium ${
+                filterCategory === "all"
+                  ? "bg-[#c89b3c] text-[#14100c] font-bold shadow-sm"
+                  : "bg-[#1f1811] text-[#a69680] hover:text-[#f5ecd8] border border-[#2e2316]"
+              }`}
+            >
+              Όλες ({ANCIENT_GREEK_FONTS.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterCategory("calligraphy")}
+              className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 font-medium flex items-center gap-1 ${
+                filterCategory === "calligraphy"
+                  ? "bg-[#c89b3c] text-[#14100c] font-bold shadow-sm"
+                  : "bg-[#1f1811] text-[#a69680] hover:text-[#f5ecd8] border border-[#2e2316]"
+              }`}
+            >
+              <Feather className="w-3 h-3" />
+              <span>Καλλιγραφικές</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterCategory("epigraphic")}
+              className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 font-medium ${
+                filterCategory === "epigraphic"
+                  ? "bg-[#c89b3c] text-[#14100c] font-bold shadow-sm"
+                  : "bg-[#1f1811] text-[#a69680] hover:text-[#f5ecd8] border border-[#2e2316]"
+              }`}
+            >
+              Επιγραφικές
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterCategory("classical")}
+              className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 font-medium ${
+                filterCategory === "classical"
+                  ? "bg-[#c89b3c] text-[#14100c] font-bold shadow-sm"
+                  : "bg-[#1f1811] text-[#a69680] hover:text-[#f5ecd8] border border-[#2e2316]"
+              }`}
+            >
+              Κλασικές
+            </button>
           </div>
 
-          <div className="flex items-center gap-1 bg-[#120e0a] p-1 rounded-xl border border-[#2d2216]">
+          {/* Scope Toggle (Compact) */}
+          <div className="flex items-center gap-1 bg-[#120e0a] p-0.5 rounded-lg border border-[#2d2216] ml-auto shrink-0 text-[11px]">
             <button
               type="button"
               onClick={() => handleScopeChange("global")}
-              className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+              className={`px-2 py-0.5 rounded-md font-medium transition-all cursor-pointer flex items-center gap-1 ${
                 scope === "global"
-                  ? "bg-[#c89b3c] text-[#14100c] font-bold shadow"
+                  ? "bg-[#c89b3c] text-[#14100c] font-bold shadow-xs"
                   : "text-[#a69680] hover:text-[#f5ecd8]"
               }`}
+              title="Εφαρμογή παντού σε όλα τα κείμενα"
             >
-              <Sparkles className="w-3 h-3" />
-              <span>Σε Όλες τις Καρτέλες (Καθολικά)</span>
+              <Sparkles className="w-2.5 h-2.5" />
+              <span>Καθολικά</span>
             </button>
             <button
               type="button"
               onClick={() => handleScopeChange("selective")}
-              className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`px-2 py-0.5 rounded-md font-medium transition-all cursor-pointer ${
                 scope === "selective"
-                  ? "bg-[#c89b3c] text-[#14100c] font-bold shadow"
+                  ? "bg-[#c89b3c] text-[#14100c] font-bold shadow-xs"
                   : "text-[#a69680] hover:text-[#f5ecd8]"
               }`}
+              title="Εφαρμογή μόνο σε ελληνικούς λεξαρίθμους & τίτλους"
             >
-              <span>Ελληνικές Λέξεις &amp; Τίτλοι</span>
+              <span>Επιλεκτικά</span>
             </button>
           </div>
         </div>
 
-        {/* Filter Categories Ribbon */}
-        <div className="px-4 sm:px-6 py-2 bg-[#120f0c] border-b border-[#2d2419] flex items-center gap-1.5 overflow-x-auto gold-scrollbar shrink-0">
-          <span className="text-[11px] text-[#8a7b69] font-sans shrink-0 mr-1">Φίλτρο:</span>
-          <button
-            type="button"
-            onClick={() => setFilterCategory("all")}
-            className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 ${
-              filterCategory === "all"
-                ? "bg-[#2d2215] text-[#ffd700] border border-[#c89b3c]"
-                : "bg-[#18130e] text-[#a69680] hover:text-[#f5ecd8] border border-transparent"
-            }`}
-          >
-            Όλες ({ANCIENT_GREEK_FONTS.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterCategory("calligraphy")}
-            className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 flex items-center gap-1 ${
-              filterCategory === "calligraphy"
-                ? "bg-[#2d2215] text-[#ffd700] border border-[#c89b3c]"
-                : "bg-[#18130e] text-[#a69680] hover:text-[#f5ecd8] border border-transparent"
-            }`}
-          >
-            <Feather className="w-3 h-3 text-[#c89b3c]" />
-            <span>Καλλιγραφικές &amp; Χειρόγραφες</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterCategory("epigraphic")}
-            className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 ${
-              filterCategory === "epigraphic"
-                ? "bg-[#2d2215] text-[#ffd700] border border-[#c89b3c]"
-                : "bg-[#18130e] text-[#a69680] hover:text-[#f5ecd8] border border-transparent"
-            }`}
-          >
-            Επιγραφικές &amp; Μνημειακές
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterCategory("classical")}
-            className={`px-2.5 py-1 rounded-lg text-xs transition-colors cursor-pointer shrink-0 ${
-              filterCategory === "classical"
-                ? "bg-[#2d2215] text-[#ffd700] border border-[#c89b3c]"
-                : "bg-[#18130e] text-[#a69680] hover:text-[#f5ecd8] border border-transparent"
-            }`}
-          >
-            Κλασικές &amp; Φιλολογικές
-          </button>
-        </div>
-
-        {/* Active Font Showcase / Hero Banner */}
-        <div className="px-4 sm:px-6 py-3 bg-[#14100c] border-b border-[#2d2419] shrink-0">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-[#1b1611] border border-[#3a2d1d]">
-            <div>
-              <span className="text-[10px] uppercase font-bold tracking-widest text-[#c89b3c]">
-                Ενεργη Επιλογη:
-              </span>
-              <div className="text-sm sm:text-base font-bold text-[#f5ecd8] font-sans">
-                {currentFont.name} <span className="text-xs font-normal text-[#9c8b74]">({currentFont.category})</span>
-              </div>
-            </div>
-            <div
-              className="text-base sm:text-xl font-bold tracking-wider text-[#ffd700] px-3 py-1.5 rounded-lg bg-[#14100c] border border-[#2d2216] break-words"
-              style={{ fontFamily: currentFont.fontFamily }}
-            >
-              ΙΩΑΝΝΗΣ ΒΕΛΟΥΔΟΣ • ΟΥΔΟΣ = 744
-            </div>
-          </div>
-        </div>
-
-        {/* Scrollable Font Cards List — 2-Column Grid with No Overlap */}
+        {/* Scrollable Font Cards List — Immediate Viewport Presence */}
         <div className="p-3 sm:p-5 overflow-y-auto space-y-3 gold-scrollbar flex-1">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {filteredFonts.map((font) => {
@@ -236,13 +219,13 @@ export const GreekFontSelectorModal: React.FC<GreekFontSelectorModalProps> = ({
                   {/* Font Live Sample Rendering */}
                   <div className="w-full py-2.5 px-3 rounded-lg bg-[#120e0a] border border-[#261d13] overflow-hidden">
                     <div
-                      className="text-base sm:text-lg font-bold text-[#e6c670] tracking-wide break-words leading-tight"
+                      className="font-sample-preview text-base sm:text-lg font-bold text-[#e6c670] tracking-wide break-words leading-tight"
                       style={{ fontFamily: font.fontFamily }}
                     >
                       {font.sampleText}
                     </div>
                     <div
-                      className="text-xs text-[#a69680] tracking-wider mt-1 break-words leading-tight"
+                      className="font-sample-preview text-xs text-[#a69680] tracking-wider mt-1 break-words leading-tight"
                       style={{ fontFamily: font.fontFamily }}
                     >
                       ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ • ͵αιιθ´

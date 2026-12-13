@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useRef } from "react";
 import portalImage from "../assets/images/lavrion_portal_exact_1787777926189.jpg";
 import stoneRockButtonImage from "../assets/images/rock_oudos_cave_light_1788091017852.jpg";
-import { Music, Upload, Check, FastForward } from "lucide-react";
+import { Music, Upload, Check, Play, Pause, Volume2 } from "lucide-react";
 import {
   checkServerAudioStatus,
   getLocalAudioBlob,
   uploadAudioToServer,
-  createAudioSourceUrl,
 } from "../utils/mobileAudioStorage";
+import { globalAppAudio } from "../utils/globalAppAudio";
 
 interface PortalGateIntroProps {
   onEnter: () => void;
@@ -29,38 +29,40 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
   });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Check if audio exists on server or local IndexedDB
+  // Check if audio exists and subscribe to global audio
   useEffect(() => {
     let isMounted = true;
     async function checkAudio() {
-      const local = await getLocalAudioBlob();
-      if (local && isMounted) {
-        setHasCustomAudio(true);
-        return;
-      }
-      const serverExists = await checkServerAudioStatus();
-      if (serverExists && isMounted) {
-        setHasCustomAudio(true);
+      const exists = await globalAppAudio.initAudioCheck();
+      if (isMounted) {
+        setHasCustomAudio(exists);
       }
     }
     checkAudio();
+
+    const unsubscribe = globalAppAudio.subscribe(() => {
+      if (!isMounted) return;
+      const isAudPlaying = globalAppAudio.isPlaying();
+      const cur = globalAppAudio.getCurrentTime();
+      const dur = globalAppAudio.getDuration();
+      setAudioProgress({ current: cur, duration: dur });
+      setHasCustomAudio(globalAppAudio.hasAudio());
+
+      if (isAudPlaying && phase === "idle") {
+        setPhase("playing");
+      } else if (!isAudPlaying && phase === "playing") {
+        setPhase("idle");
+      }
+    });
+
     return () => {
       isMounted = false;
-      if (activeAudioRef.current) {
-        activeAudioRef.current.pause();
-        activeAudioRef.current = null;
-      }
+      unsubscribe();
     };
-  }, []);
+  }, [phase]);
 
   const triggerEntranceSequence = () => {
-    if (activeAudioRef.current) {
-      activeAudioRef.current.pause();
-      activeAudioRef.current = null;
-    }
-
     setPhase("pressed");
 
     // Smooth flight through the tunnel into the radiant threshold
@@ -73,45 +75,32 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
       setPhase("dissolving");
     }, 1600);
 
-    // Final transition complete
+    // Final transition complete - audio keeps playing into the main app!
     setTimeout(() => {
       onEnter();
     }, 2200);
   };
 
   const handleButtonClick = async () => {
-    if (phase !== "idle") return;
+    if (phase !== "idle") {
+      // If already playing or pressed, enter smoothly while audio keeps playing
+      triggerEntranceSequence();
+      return;
+    }
 
     if (hasCustomAudio) {
       setPhase("playing");
       try {
-        const audioUrl = await createAudioSourceUrl();
-        const audio = new Audio(audioUrl);
-        activeAudioRef.current = audio;
-        audio.volume = 1.0;
-
-        audio.ontimeupdate = () => {
-          if (audio.duration && !isNaN(audio.duration)) {
-            setAudioProgress({ current: audio.currentTime, duration: audio.duration });
-          }
-        };
-
-        audio.onended = () => {
+        const started = await globalAppAudio.play();
+        if (!started) {
           triggerEntranceSequence();
-        };
-
-        audio.onerror = (e) => {
-          console.warn("Audio playback error, proceeding:", e);
-          triggerEntranceSequence();
-        };
-
-        await audio.play();
+        }
       } catch (err) {
         console.warn("Audio play blocked or failed:", err);
         triggerEntranceSequence();
       }
     } else {
-      // If no audio uploaded, enter smoothly
+      // If no audio uploaded, enter directly
       triggerEntranceSequence();
     }
   };
@@ -124,6 +113,7 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
     try {
       const ok = await uploadAudioToServer(file);
       if (ok) {
+        await globalAppAudio.reloadSource();
         setHasCustomAudio(true);
         setUploadSuccess(true);
         setTimeout(() => setUploadSuccess(false), 3500);
@@ -139,7 +129,7 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
   };
 
   const isTransitioning = phase === "metamorphosis" || phase === "dissolving";
-  const isPlaying = phase === "playing";
+  const isPlaying = phase === "playing" || globalAppAudio.isPlaying();
 
   const progressPercent = audioProgress.duration > 0
     ? Math.min(100, Math.round((audioProgress.current / audioProgress.duration) * 100))
@@ -261,9 +251,7 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
           isTransitioning ? "opacity-0 translate-y-8 pointer-events-none" : "opacity-100 translate-y-0"
         }`}
       >
-        {/* Utility Controls (MP3 & Direct Enter) Placed ABOVE the Monolith Stone
-            This ensures they never collide with the Android navigation / system bar at the bottom,
-            nor with the notification bar / notch at the top. */}
+        {/* Utility Controls Placed ABOVE the Monolith Stone: Custom MP3 Upload & Audio Status */}
         <div className="w-full max-w-[420px] sm:max-w-[460px] mx-auto flex items-center justify-between gap-3">
           {/* Custom MP3 Upload Button */}
           <button
@@ -271,12 +259,12 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isUploading || isTransitioning}
-            className={`px-3 py-1.5 rounded-full border text-[11px] sm:text-xs font-serif tracking-wider transition-all flex items-center gap-1.5 backdrop-blur-md cursor-pointer shadow-lg active:scale-95 ${
+            className={`px-3.5 py-1.5 rounded-full border text-[11px] sm:text-xs font-serif tracking-wider transition-all flex items-center gap-1.5 backdrop-blur-md cursor-pointer shadow-lg active:scale-95 ${
               hasCustomAudio
                 ? "bg-black/85 border-[#c89b3c]/80 text-[#ffd700] hover:bg-black/95 hover:border-[#ffd700]"
                 : "bg-[#251b11]/90 border-[#c89b3c]/70 text-[#fff2be] hover:bg-[#342618]"
             }`}
-            title="Επιλέξτε το δικό σας αρχείο MP3"
+            title="Επιλέξτε ή αλλάξτε το αρχείο MP3 της εφαρμογής"
           >
             {isUploading ? (
               <>
@@ -296,16 +284,31 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
             )}
           </button>
 
-          {/* Direct Enter / Skip Button */}
-          <button
-            id="btn-portal-direct-enter"
-            type="button"
-            onClick={triggerEntranceSequence}
-            className="px-3.5 py-1.5 rounded-full bg-black/85 hover:bg-black/95 border border-[#c89b3c]/70 hover:border-[#ffd700] text-[#ffd700] text-[11px] sm:text-xs font-serif tracking-wider transition-all cursor-pointer backdrop-blur-md flex items-center gap-1.5 shadow-lg active:scale-95"
-          >
-            <span>{isPlaying ? "Παράλειψη" : "Άμεση Είσοδος"}</span>
-            <FastForward className="w-3.5 h-3.5 text-[#ffd700]" />
-          </button>
+          {/* Quick Play/Pause Control if custom audio exists */}
+          {hasCustomAudio && (
+            <button
+              id="btn-portal-audio-toggle"
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                globalAppAudio.togglePlayPause();
+              }}
+              className="px-3 py-1.5 rounded-full bg-black/85 hover:bg-black/95 border border-[#c89b3c]/70 hover:border-[#ffd700] text-[#ffd700] text-[11px] sm:text-xs font-serif tracking-wider transition-all cursor-pointer backdrop-blur-md flex items-center gap-1.5 shadow-lg active:scale-95"
+              title={isPlaying ? "Παύση ήχου" : "Αναπαραγωγή ήχου"}
+            >
+              {isPlaying ? (
+                <>
+                  <Pause className="w-3.5 h-3.5 text-[#ffd700]" />
+                  <span>Παύση</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 text-[#ffd700]" />
+                  <span>Ακρόαση</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Mystical Inscription */}

@@ -1,6 +1,8 @@
 import express from "express";
 import path from "path";
 import fs from "fs";
+import dns from "node:dns/promises";
+import net from "node:net";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
@@ -488,58 +490,733 @@ ${selectedPrompt}
   }
 
 
-  // Web URL Reader & Gematria / Text Extraction endpoint (supports multi-page crawling)
+  // SSRF-safe IP and URL validation helpers for external web crawling
+  function isPrivateOrReservedIp(ip: string): boolean {
+    const cleanIp = ip.split("%")[0].trim().toLowerCase();
+    if (!cleanIp) return true;
+
+    // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+    if (cleanIp.startsWith("::ffff:")) {
+      const mapped = cleanIp.slice(7);
+      if (net.isIPv4(mapped)) {
+        return isPrivateOrReservedIp(mapped);
+      }
+      const hexParts = mapped.split(":");
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (!isNaN(hi) && !isNaN(lo)) {
+          const ipv4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+          return isPrivateOrReservedIp(ipv4);
+        }
+      }
+    }
+
+    if (net.isIPv4(cleanIp)) {
+      const parts = cleanIp.split(".").map((p) => parseInt(p, 10));
+      if (parts.length !== 4 || parts.some((n) => isNaN(n) || n < 0 || n > 255)) return true;
+      const [a, b, c] = parts;
+      if (a === 0) return true; // 0.0.0.0/8
+      if (a === 10) return true; // 10.0.0.0/8
+      if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+      if (a === 127) return true; // Loopback 127.0.0.0/8
+      if (a === 169 && b === 254) return true; // Link-local / Metadata 169.254.0.0/16
+      if (a === 172 && b >= 16 && b <= 31) return true; // Private 172.16.0.0/12
+      if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF / TEST-NET-1
+      if (a === 192 && b === 168) return true; // Private 192.168.0.0/16
+      if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
+      if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+      if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+      if (a >= 224) return true; // Multicast & Reserved
+      return false;
+    }
+
+    if (net.isIPv6(cleanIp)) {
+      if (cleanIp === "::" || cleanIp === "::1") return true;
+      const firstHextet = cleanIp.split(":")[0];
+      if (firstHextet) {
+        const val = parseInt(firstHextet, 16);
+        if (!isNaN(val)) {
+          if ((val & 0xfe00) === 0xfc00) return true; // fc00::/7 Unique local
+          if ((val & 0xffc0) === 0xfe80) return true; // fe80::/10 Link-local
+          if ((val & 0xff00) === 0xff00) return true; // ff00::/8 Multicast
+        }
+      }
+      return false;
+    }
+
+    return true;
+  }
+
+  async function validateSafeExternalUrl(rawUrl: string): Promise<URL> {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new Error("Μη έγκυρη μορφή URL.");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Επιτρέπονται μόνο διευθύνσεις http:// ή https://.");
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error("Δεν επιτρέπονται διαπιστευτήρια μέσα στο URL.");
+    }
+
+    const hostLower = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      !hostLower ||
+      hostLower === "localhost" ||
+      hostLower.endsWith(".localhost") ||
+      hostLower.endsWith(".local") ||
+      hostLower.endsWith(".internal") ||
+      hostLower === "metadata" ||
+      hostLower === "metadata.google.internal"
+    ) {
+      throw new Error("Απαγορευμένη εσωτερική διεύθυνση.");
+    }
+
+    if (net.isIP(hostLower)) {
+      if (isPrivateOrReservedIp(hostLower)) {
+        throw new Error("Απαγορευμένη ιδιωτική διεύθυνση IP.");
+      }
+      return parsed;
+    }
+
+    const records = await dns.lookup(hostLower, { all: true });
+    if (!records || records.length === 0) {
+      throw new Error("Αδυναμία επίλυσης ονόματος χώρου (DNS).");
+    }
+    for (const rec of records) {
+      if (isPrivateOrReservedIp(rec.address)) {
+        throw new Error("Ο προορισμός επιλύεται σε μη επιτρεπτή εσωτερική διεύθυνση IP.");
+      }
+    }
+    return parsed;
+  }
+
+  function decodeHtmlEntities(str: string): string {
+    if (!str) return "";
+    return str
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&laquo;/gi, "«")
+      .replace(/&raquo;/gi, "»")
+      .replace(/&ndash;/gi, "–")
+      .replace(/&mdash;/gi, "—")
+      .replace(/&#(\d+);/g, (_, dec) => {
+        const code = parseInt(dec, 10);
+        return code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : "";
+      })
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+        const code = parseInt(hex, 16);
+        return code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : "";
+      });
+  }
+
+  function normalizeDomainHost(hostname: string): string {
+    return hostname.toLowerCase().replace(/^www\./, "");
+  }
+
+  const BROWSER_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+  async function safeFetchExternal(
+    targetUrl: string,
+    init: RequestInit = {},
+    timeoutMs = 10000,
+    maxBytes = 3_000_000
+  ): Promise<{ ok: boolean; status: number; text: string; finalUrl: string; contentType: string }> {
+    let currentUrl = targetUrl;
+    const maxRedirects = 5;
+
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      await validateSafeExternalUrl(currentUrl);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        const response = await fetch(currentUrl, {
+          ...init,
+          redirect: "manual",
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get("location");
+          if (!location) {
+            return { ok: false, status: response.status, text: "", finalUrl: currentUrl, contentType: "" };
+          }
+          const nextUrl = new URL(location, currentUrl).toString();
+          currentUrl = nextUrl;
+          // On 301/302/303 switch POST to GET per HTTP semantics
+          if (response.status !== 307 && response.status !== 308 && init.method === "POST") {
+            init = { ...init, method: "GET", body: undefined };
+          }
+          continue;
+        }
+
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        if (
+          contentType &&
+          !contentType.includes("text/") &&
+          !contentType.includes("xhtml") &&
+          !contentType.includes("xml") &&
+          !contentType.includes("json")
+        ) {
+          return { ok: false, status: response.status, text: "", finalUrl: currentUrl, contentType };
+        }
+
+        const reader = response.body?.getReader();
+        if (!reader) {
+          const fallbackTxt = await response.text();
+          return {
+            ok: response.ok,
+            status: response.status,
+            text: fallbackTxt.slice(0, maxBytes),
+            finalUrl: currentUrl,
+            contentType,
+          };
+        }
+
+        const chunks: Uint8Array[] = [];
+        let totalRead = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            totalRead += value.byteLength;
+            if (totalRead > maxBytes) {
+              const allowed = value.byteLength - (totalRead - maxBytes);
+              if (allowed > 0) chunks.push(value.subarray(0, allowed));
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore
+              }
+              break;
+            }
+            chunks.push(value);
+          }
+        }
+
+        const combined = new Uint8Array(chunks.reduce((acc, c) => acc + c.byteLength, 0));
+        let offset = 0;
+        for (const chunk of chunks) {
+          combined.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+
+        let charset = "utf-8";
+        const ctCharset = contentType.match(/charset=([^;\s]+)/i)?.[1]?.replace(/['"]/g, "");
+        if (ctCharset) {
+          charset = ctCharset.toLowerCase();
+        } else {
+          const headAscii = new TextDecoder("ascii", { fatal: false }).decode(combined.subarray(0, 2048));
+          const metaCharset = headAscii.match(/<meta[^>]+charset=["']?\s*([a-zA-Z0-9_-]+)/i)?.[1];
+          if (metaCharset) charset = metaCharset.toLowerCase();
+        }
+
+        let decodedText = "";
+        try {
+          decodedText = new TextDecoder(charset, { fatal: false }).decode(combined);
+        } catch {
+          decodedText = new TextDecoder("utf-8", { fatal: false }).decode(combined);
+        }
+
+        return {
+          ok: response.ok,
+          status: response.status,
+          text: decodedText,
+          finalUrl: currentUrl,
+          contentType,
+        };
+      } catch (err) {
+        clearTimeout(timeoutId);
+        throw err;
+      }
+    }
+
+    throw new Error("Υπερβολικός αριθμός ανακατευθύνσεων (redirects).");
+  }
+
+  interface ExtractedAspNetState {
+    isAspNet: boolean;
+    viewState: string;
+    viewStateGenerator: string;
+    eventValidation: string;
+    postbackTarget: string | null;
+    visiblePages: number[];
+    nextBlockPage: number | null;
+  }
+
+  function extractInputFieldValue(html: string, fieldName: string): string {
+    const escaped = fieldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex1 = new RegExp(
+      `<input[^>]+(?:id|name)=["']${escaped}["'][^>]*value=["']([^"']*)["']`,
+      "i"
+    );
+    const m1 = html.match(regex1);
+    if (m1) return decodeHtmlEntities(m1[1]);
+
+    const regex2 = new RegExp(
+      `<input[^>]+value=["']([^"']*)["'][^>]*(?:id|name)=["']${escaped}["']`,
+      "i"
+    );
+    const m2 = html.match(regex2);
+    return m2 ? decodeHtmlEntities(m2[1]) : "";
+  }
+
+  function extractAspNetState(html: string): ExtractedAspNetState {
+    const viewState = extractInputFieldValue(html, "__VIEWSTATE");
+    const viewStateGenerator = extractInputFieldValue(html, "__VIEWSTATEGENERATOR");
+    const eventValidation = extractInputFieldValue(html, "__EVENTVALIDATION");
+
+    const anchorRegex =
+      /<a[^>]*href=["']javascript:__doPostBack\(\s*['"]([^'"]+)['"]\s*,\s*['"]Page\$(\d+)['"]\s*\)["'][^>]*>([\s\S]*?)<\/a>/gi;
+
+    let postbackTarget: string | null = null;
+    const visiblePagesSet = new Set<number>();
+    const ellipsisCandidates: number[] = [];
+
+    for (const m of html.matchAll(anchorRegex)) {
+      if (!postbackTarget) postbackTarget = m[1];
+      const pageNum = parseInt(m[2], 10);
+      if (isNaN(pageNum) || pageNum <= 0) continue;
+      const label = decodeHtmlEntities(m[3].replace(/<[^>]+>/g, "").trim());
+      if (label === "..." || label === "…" || label === ">>" || label === ">") {
+        ellipsisCandidates.push(pageNum);
+      } else {
+        visiblePagesSet.add(pageNum);
+      }
+    }
+
+    // Fallback if non-standard markup didn't match <a href="...">...</a> directly
+    if (visiblePagesSet.size === 0 && ellipsisCandidates.length === 0) {
+      for (const m of html.matchAll(/__doPostBack\(\s*['"]([^'"]+)['"]\s*,\s*['"]Page\$(\d+)['"]\s*\)/gi)) {
+        if (!postbackTarget) postbackTarget = m[1];
+        const pageNum = parseInt(m[2], 10);
+        if (!isNaN(pageNum) && pageNum > 0) visiblePagesSet.add(pageNum);
+      }
+    }
+
+    // Check current active page in ASP.NET GridView pager (rendered inside <td><span>N</span></td>)
+    const activePagerSpan = html.match(/<td[^>]*>\s*<span>(\d+)<\/span>\s*<\/td>/i);
+    if (activePagerSpan) {
+      const curP = parseInt(activePagerSpan[1], 10);
+      if (!isNaN(curP) && curP > 0) visiblePagesSet.add(curP);
+    }
+
+    const sortedVisible = Array.from(visiblePagesSet).sort((a, b) => a - b);
+    const maxVisibleNumeric = sortedVisible.length > 0 ? sortedVisible[sortedVisible.length - 1] : 0;
+
+    // Only treat "..." as nextBlockPage if its target page is strictly greater than visible numeric pages
+    let nextBlockPage: number | null = null;
+    for (const cand of ellipsisCandidates) {
+      if (cand > maxVisibleNumeric && (nextBlockPage === null || cand < nextBlockPage)) {
+        nextBlockPage = cand;
+      }
+    }
+
+    return {
+      isAspNet: Boolean(viewState && postbackTarget && sortedVisible.length > 0),
+      viewState,
+      viewStateGenerator,
+      eventValidation,
+      postbackTarget,
+      visiblePages: sortedVisible,
+      nextBlockPage,
+    };
+  }
+
+  interface ExtractedPageResult {
+    url: string;
+    title: string;
+    pageNumber?: number;
+    structuredItems: Array<{
+      phrase: string;
+      meaning?: string;
+      jewish?: number;
+      english?: number;
+      simple?: number;
+      urlValue?: number;
+      sourceUrl?: string;
+      sourceTitle?: string;
+    }>;
+    cleanedText: string;
+    discoveredLinks: string[];
+    paginationLinks: Array<{ page: number; url: string }>;
+    totalQueryPagesDetected: number;
+  }
+
+  function extractHtmlPageData(html: string, pageUrl: string, pageNumber?: number): ExtractedPageResult {
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const pageTitle = titleMatch
+      ? decodeHtmlEntities(titleMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+      : pageUrl;
+
+    const urlValueMatch = pageUrl.match(/(?:value|word|query)=(\d+)/i);
+    const urlNumericValue = urlValueMatch ? parseInt(urlValueMatch[1], 10) : undefined;
+    const isArithmosofiaPage = /arithmosofia\.com/i.test(pageUrl);
+
+    const structuredItems: ExtractedPageResult["structuredItems"] = [];
+    const seenPhrases = new Set<string>();
+
+    // Match innermost <tr> rows only (prevents nested outer layout tables from swallowing inner data rows)
+    const trMatches = html.match(/<tr[^>]*>(?:(?!<tr[\s>])[\s\S])*?<\/tr>/gi) || [];
+    for (const tr of trMatches) {
+      if (/<th[\s>]/i.test(tr)) continue;
+      if (/__doPostBack\([^)]*'Page\$/i.test(tr)) continue;
+
+      const tdMatches = tr.match(/<td[^>]*>([\s\S]*?)<\/td>/gi);
+      if (!tdMatches || tdMatches.length < 2) continue;
+
+      const cellTexts = tdMatches.map((td) =>
+        decodeHtmlEntities(
+          td
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+        )
+      );
+
+      const rawPhrase = cellTexts[0];
+      if (!rawPhrase || rawPhrase.length < 2) continue;
+      if (/^(word|phrase|gematria|jewish|english|simple|search|results|λέξη|φράση|περιγραφή|υποβλήθηκε)$/i.test(rawPhrase)) {
+        continue;
+      }
+      // Skip pager-like rows where every cell is just a short number or "..."
+      if (cellTexts.every((c) => /^(\d{1,4}|\.\.\.|next|prev|«|»)$/i.test(c))) continue;
+
+      const upper = rawPhrase.toUpperCase();
+      if (seenPhrases.has(upper)) continue;
+
+      // Distinguish numeric Gematrix-style tables vs text/description tables (like arithmosofia.com)
+      const secondCol = cellTexts[1] || "";
+      const secondColIsPureNumber = /^\d{1,9}$/.test(secondCol);
+
+      if (isArithmosofiaPage || (!secondColIsPureNumber && tdMatches.length >= 2)) {
+        // Check if this is a layout/menu table rather than data row (skip if phrase looks like menu/counter)
+        if (/^(αρχική σελίδα|νέα|πληροφορίες|οδηγίες|ειδική αναζήτηση|πράξεις|αγορά)$/i.test(rawPhrase)) {
+          continue;
+        }
+        // On arithmosofia, data rows either have 3 cells (phrase, meaning, user) or valid text phrase
+        if (isArithmosofiaPage && tdMatches.length < 3) continue;
+
+        seenPhrases.add(upper);
+        structuredItems.push({
+          phrase: rawPhrase,
+          meaning: secondCol && secondCol !== " " ? secondCol : undefined,
+          urlValue: !isNaN(urlNumericValue as number) ? urlNumericValue : undefined,
+          sourceUrl: pageUrl,
+          sourceTitle: pageTitle,
+        });
+      } else {
+        const nums = cellTexts
+          .slice(1)
+          .map((c) => parseInt(c.replace(/[^\d]/g, ""), 10))
+          .filter((n) => !isNaN(n));
+        if (nums.length > 0) {
+          seenPhrases.add(upper);
+          structuredItems.push({
+            phrase: rawPhrase,
+            jewish: nums[0],
+            english: nums[1] !== undefined ? nums[1] : nums[0],
+            simple: nums[2],
+            sourceUrl: pageUrl,
+            sourceTitle: pageTitle,
+          });
+        }
+      }
+    }
+
+    // Also match direct word links <a href="...word=...">Phrase</a>
+    const wordLinkRegex = /<a[^>]*href=["'][^"']*(?:word|query)=([^"'&>]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let linkMatch;
+    while ((linkMatch = wordLinkRegex.exec(html)) !== null) {
+      const rawPhrase = decodeHtmlEntities(linkMatch[2].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
+      if (rawPhrase && rawPhrase.length >= 2) {
+        const upper = rawPhrase.toUpperCase();
+        if (!seenPhrases.has(upper)) {
+          seenPhrases.add(upper);
+          structuredItems.push({
+            phrase: rawPhrase,
+            sourceUrl: pageUrl,
+            sourceTitle: pageTitle,
+          });
+        }
+      }
+    }
+
+    // Extract same-domain internal links & pagination links
+    const discoveredLinksSet = new Set<string>();
+    const paginationMap = new Map<number, string>();
+    let totalQueryPagesDetected = 1;
+
+    let baseParsed: URL | null = null;
+    try {
+      baseParsed = new URL(pageUrl);
+    } catch {
+      baseParsed = null;
+    }
+
+    if (baseParsed) {
+      const baseDomain = normalizeDomainHost(baseParsed.hostname);
+      const hrefRegex = /<a[^>]+href=["']([^"'#]+)(?:#[^"']*)?["'][^>]*>/gi;
+      let mHref;
+      while ((mHref = hrefRegex.exec(html)) !== null) {
+        const rawHref = decodeHtmlEntities(mHref[1].trim());
+        if (
+          !rawHref ||
+          rawHref.startsWith("javascript:") ||
+          rawHref.startsWith("mailto:") ||
+          rawHref.startsWith("tel:") ||
+          rawHref.startsWith("data:")
+        ) {
+          continue;
+        }
+        try {
+          const resolved = new URL(rawHref, pageUrl);
+          if (resolved.protocol !== "http:" && resolved.protocol !== "https:") continue;
+          if (normalizeDomainHost(resolved.hostname) !== baseDomain) continue;
+          resolved.hash = "";
+
+          const pathLower = resolved.pathname.toLowerCase();
+          if (
+            /\.(jpg|jpeg|png|gif|svg|webp|ico|css|js|pdf|zip|rar|7z|mp3|mp4|avi|mov|woff|woff2|ttf|eot|exe|apk)$/.test(
+              pathLower
+            )
+          ) {
+            continue;
+          }
+          if (
+            /(userprofile\.aspx|login|logout|register|signin|signup|wp-login|cart|checkout|action=edit|action=history|printable=yes)/i.test(
+              resolved.toString()
+            )
+          ) {
+            continue;
+          }
+
+          const normalizedUrl = resolved.toString();
+          discoveredLinksSet.add(normalizedUrl);
+
+          const pageParam =
+            resolved.searchParams.get("page") ||
+            resolved.searchParams.get("p") ||
+            resolved.pathname.match(/\/page\/(\d+)\/?$/i)?.[1];
+          if (pageParam) {
+            const pNum = parseInt(pageParam, 10);
+            if (!isNaN(pNum) && pNum > 0) {
+              if (!paginationMap.has(pNum)) paginationMap.set(pNum, normalizedUrl);
+              if (pNum > totalQueryPagesDetected) totalQueryPagesDetected = pNum;
+            }
+          }
+        } catch {
+          // ignore invalid href
+        }
+      }
+    }
+
+    // Clean readable text preserving line/sentence breaks across block elements
+    const cleanedText = decodeHtmlEntities(
+      html
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "\n")
+        .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "\n")
+        .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, "\n")
+        .replace(/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/gi, " ")
+        .replace(/<(?:\/p|\/div|\/li|\/tr|\/td|\/th|\/h[1-6]|\/blockquote|\/section|\/article|br\s*\/?)>/gi, "\n")
+        .replace(/<[^>]+>/g, " ")
+    )
+      .replace(/[ \t\r]+/g, " ")
+      .replace(/\n\s*\n+/g, "\n")
+      .trim();
+
+    return {
+      url: pageUrl,
+      title: pageTitle,
+      pageNumber,
+      structuredItems,
+      cleanedText,
+      discoveredLinks: Array.from(discoveredLinksSet).slice(0, 250),
+      paginationLinks: Array.from(paginationMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([page, u]) => ({ page, url: u })),
+      totalQueryPagesDetected,
+    };
+  }
+
+  function extractMarkdownPageData(markdown: string, pageUrl: string, pageNumber?: number): ExtractedPageResult {
+    const structuredItems: ExtractedPageResult["structuredItems"] = [];
+    const seen = new Set<string>();
+    const urlValueMatch = pageUrl.match(/(?:value|word|query)=(\d+)/i);
+    const urlNumericValue = urlValueMatch ? parseInt(urlValueMatch[1], 10) : undefined;
+
+    const lines = markdown.split(/\r?\n/);
+    for (const line of lines) {
+      if (!line.includes("|")) continue;
+      const cols = line
+        .split("|")
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0);
+      if (cols.length >= 2) {
+        const phrase = cols[0].replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
+        if (
+          phrase.length >= 2 &&
+          !/^(word|phrase|gematria|jewish|english|simple|search|results|---|:---|λέξη|φράση)/i.test(phrase)
+        ) {
+          const upper = phrase.toUpperCase();
+          if (!seen.has(upper)) {
+            seen.add(upper);
+            const nums = cols
+              .slice(1)
+              .map((c) => parseInt(c.replace(/[^\d]/g, ""), 10))
+              .filter((n) => !isNaN(n));
+            structuredItems.push({
+              phrase,
+              meaning: nums.length === 0 && cols[1] ? cols[1] : undefined,
+              jewish: nums[0],
+              english: nums[1] !== undefined ? nums[1] : nums[0],
+              simple: nums[2],
+              urlValue: !isNaN(urlNumericValue as number) ? urlNumericValue : undefined,
+              sourceUrl: pageUrl,
+              sourceTitle: pageUrl,
+            });
+          }
+        }
+      }
+    }
+
+    // Discover same-domain markdown links [text](url)
+    const discoveredLinksSet = new Set<string>();
+    try {
+      const baseParsed = new URL(pageUrl);
+      const baseDomain = normalizeDomainHost(baseParsed.hostname);
+      const mdLinks = markdown.matchAll(/\[[^\]]*\]\((https?:\/\/(?:[^()\s]+|\([^()\s]*\))+)\)/gi);
+      for (const m of mdLinks) {
+        try {
+          const resolved = new URL(m[1]);
+          if (resolved.protocol !== "http:" && resolved.protocol !== "https:") continue;
+          if (normalizeDomainHost(resolved.hostname) !== baseDomain) continue;
+          resolved.hash = "";
+          const pathLower = resolved.pathname.toLowerCase();
+          if (
+            /\.(jpg|jpeg|png|gif|svg|webp|ico|css|js|pdf|zip|rar|7z|mp3|mp4|avi|mov|woff|woff2|ttf|eot|exe|apk)$/.test(
+              pathLower
+            )
+          ) {
+            continue;
+          }
+          if (
+            /(userprofile\.aspx|login|logout|register|signin|signup|wp-login|cart|checkout|action=edit|action=history|printable=yes)/i.test(
+              resolved.toString()
+            )
+          ) {
+            continue;
+          }
+          discoveredLinksSet.add(resolved.toString());
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    const cleanedMarkdownText = markdown
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+      .replace(/\[([^\]]+)\]\((?:[^()\s]+|\([^()\s]*\))+\)/g, "$1")
+      .replace(/^https?:\/\/\S+$/gm, " ")
+      .trim();
+
+    return {
+      url: pageUrl,
+      title: pageUrl,
+      pageNumber,
+      structuredItems,
+      cleanedText: cleanedMarkdownText,
+      discoveredLinks: Array.from(discoveredLinksSet).slice(0, 250),
+      paginationLinks: [],
+      totalQueryPagesDetected: 1,
+    };
+  }
+
+  // Web URL Reader & Multi-Page / Site-Wide Crawler endpoint
   app.post("/api/fetch-web-text", async (req, res) => {
     try {
-      const { url, pagesCount = 1, startPage = 1 } = req.body;
-      if (!url || typeof url !== "string" || !url.startsWith("http")) {
-        return res.status(400).json({ success: false, error: "Μη έγκυρο URL (πρέπει να ξεκινά με http:// ή https://)." });
+      const { url, urls, pagesCount = 1, startPage = 1, crawlMode = "auto" } = req.body;
+      const seedUrl = typeof url === "string" ? url.trim() : "";
+
+      if (!seedUrl || (!seedUrl.startsWith("http://") && !seedUrl.startsWith("https://"))) {
+        return res.status(400).json({
+          success: false,
+          error: "Μη έγκυρο URL (πρέπει να ξεκινά με http:// ή https://).",
+        });
       }
 
-      const isGematrix = /gematrix\.org/i.test(url);
-      const isArithmosofia = /arithmosofia\.com/i.test(url);
+      try {
+        await validateSafeExternalUrl(seedUrl);
+      } catch (secErr: any) {
+        return res.status(400).json({
+          success: false,
+          error: secErr?.message || "Μη επιτρεπτή διεύθυνση URL.",
+        });
+      }
 
-      const fetchSinglePage = async (pageUrl: string) => {
-        // Tier 1: Direct fetch with full browser headers
+      const isGematrix = /gematrix\.org/i.test(seedUrl);
+      const isArithmosofia = /arithmosofia\.com/i.test(seedUrl);
+
+      const fetchSinglePage = async (
+        pageUrl: string
+      ): Promise<{ content: string; isMarkdown: boolean; finalUrl: string } | null> => {
+        // Tier 1: Direct SSRF-safe fetch with full browser headers
         try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 10000);
-          const response = await fetch(pageUrl, {
-            signal: controller.signal,
-            headers: {
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-              "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7",
-              "Accept-Language": "el-GR,el;q=0.9,en-US;q=0.8,en;q=0.7",
-              "Cache-Control": "no-cache",
+          const response = await safeFetchExternal(
+            pageUrl,
+            {
+              method: "GET",
+              headers: {
+                "User-Agent": BROWSER_USER_AGENT,
+                Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7",
+                "Accept-Language": "el-GR,el;q=0.9,en-US;q=0.8,en;q=0.7",
+                "Cache-Control": "no-cache",
+              },
             },
-          });
-          clearTimeout(timeoutId);
-          if (response.ok) {
-            const txt = await response.text();
-            if (txt && txt.length > 200) return { content: txt, isMarkdown: false };
+            10000
+          );
+          if (response.ok && response.text && response.text.length > 120) {
+            return { content: response.text, isMarkdown: false, finalUrl: response.finalUrl };
           }
         } catch {
           // Fall through to Tier 2
         }
 
-        // Tier 2: Jina AI Reader (bypasses Cloudflare / bot shields)
+        // Tier 2: Jina AI Reader (bypasses Cloudflare / JS-rendered pages)
         try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 10000);
           const jinaUrl = `https://r.jina.ai/${pageUrl}`;
-          const response = await fetch(jinaUrl, {
-            signal: controller.signal,
-            headers: {
-              "Accept": "text/plain",
-              "X-Return-Format": "markdown",
+          const response = await safeFetchExternal(
+            jinaUrl,
+            {
+              method: "GET",
+              headers: {
+                Accept: "text/plain",
+                "X-Return-Format": "markdown",
+              },
             },
-          });
-          clearTimeout(timeoutId);
-          if (response.ok) {
-            const txt = await response.text();
-            if (txt && txt.length > 150 && !txt.includes("403 Forbidden") && !txt.includes("Cloudflare")) {
-              return { content: txt, isMarkdown: true };
-            }
+            10000
+          );
+          if (
+            response.ok &&
+            response.text &&
+            response.text.length > 150 &&
+            !response.text.includes("403 Forbidden") &&
+            !response.text.includes("Cloudflare")
+          ) {
+            return { content: response.text, isMarkdown: true, finalUrl: pageUrl };
           }
         } catch {
           // Fall through to Tier 3
@@ -547,29 +1224,10 @@ ${selectedPrompt}
 
         // Tier 3: AllOrigins Raw Proxy
         try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 8000);
           const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(pageUrl)}`;
-          const response = await fetch(proxyUrl, { signal: controller.signal });
-          clearTimeout(timeoutId);
-          if (response.ok) {
-            const txt = await response.text();
-            if (txt && txt.length > 200) return { content: txt, isMarkdown: false };
-          }
-        } catch {
-          // Fall through to Tier 4
-        }
-
-        // Tier 4: CorsProxy.io
-        try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 8000);
-          const proxyUrl = `https://corsproxy.io/?${encodeURIComponent(pageUrl)}`;
-          const response = await fetch(proxyUrl, { signal: controller.signal });
-          clearTimeout(timeoutId);
-          if (response.ok) {
-            const txt = await response.text();
-            if (txt && txt.length > 200) return { content: txt, isMarkdown: false };
+          const response = await safeFetchExternal(proxyUrl, { method: "GET" }, 8000);
+          if (response.ok && response.text && response.text.length > 200) {
+            return { content: response.text, isMarkdown: false, finalUrl: pageUrl };
           }
         } catch {
           // Exhausted
@@ -578,150 +1236,268 @@ ${selectedPrompt}
         return null;
       };
 
-      // Base URL without page param
-      const numPagesToFetch = Math.min(Math.max(parseInt(pagesCount, 10) || 1, 1), 25);
-      const initialPageNum = Math.max(parseInt(startPage, 10) || 1, 1);
-
-      // Build array of URLs to fetch for this batch
-      const urlsToFetch: string[] = [];
-      for (let p = initialPageNum; p < initialPageNum + numPagesToFetch; p++) {
+      const fetchAspNetPostbackPage = async (
+        targetPageUrl: string,
+        state: ExtractedAspNetState,
+        pageNum: number
+      ): Promise<string | null> => {
+        if (!state.postbackTarget || !state.viewState) return null;
         try {
-          const pUrl = new URL(url);
-          if (isGematrix || numPagesToFetch > 1 || p > 1 || pUrl.searchParams.has("page")) {
-            pUrl.searchParams.set("page", String(p));
+          const form = new URLSearchParams();
+          form.set("__EVENTTARGET", state.postbackTarget);
+          form.set("__EVENTARGUMENT", `Page$${pageNum}`);
+          form.set("__VIEWSTATE", state.viewState);
+          if (state.viewStateGenerator) form.set("__VIEWSTATEGENERATOR", state.viewStateGenerator);
+          if (state.eventValidation) form.set("__EVENTVALIDATION", state.eventValidation);
+
+          const resp = await safeFetchExternal(
+            targetPageUrl,
+            {
+              method: "POST",
+              headers: {
+                "User-Agent": BROWSER_USER_AGENT,
+                "Content-Type": "application/x-www-form-urlencoded",
+                Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.7",
+                "Accept-Language": "el-GR,el;q=0.9,en-US;q=0.8,en;q=0.7",
+                Referer: targetPageUrl,
+              },
+              body: form.toString(),
+            },
+            12000
+          );
+          if (resp.ok && resp.text && resp.text.length > 200) {
+            return resp.text;
           }
-          urlsToFetch.push(pUrl.toString());
         } catch {
-          urlsToFetch.push(url);
+          // ignore
         }
-      }
+        return null;
+      };
 
-      // Fetch primary (first) page first to detect total pages and verify connectivity
-      const primaryUrl = urlsToFetch[0];
-      const primaryRes = await fetchSinglePage(primaryUrl);
-      
-      let allFetched = primaryRes ? [primaryRes] : [];
-
-      // If user requested multi-page crawl and more than 1 page is requested in this batch
-      if (urlsToFetch.length > 1) {
-        const remainingUrls = urlsToFetch.slice(1);
-        const fetchPromises = remainingUrls.map((u) => fetchSinglePage(u));
-        const extraResults = await Promise.all(fetchPromises);
-        extraResults.forEach((r) => {
-          if (r) allFetched.push(r);
-        });
-      }
-
-      // Check total pages detected
+      const extractedPages: ExtractedPageResult[] = [];
       let detectedPagesCount = 1;
-      if (primaryRes) {
-        const gematrixPagerMatch = primaryRes.content.match(/href="[^"]*page=(\d+)"/g) || primaryRes.content.match(/page=(\d+)/g);
-        if (gematrixPagerMatch) {
-          const pNums = gematrixPagerMatch
-            .map((m) => {
-              const match = m.match(/page=(\d+)/);
-              return match ? parseInt(match[1], 10) : 1;
-            })
-            .filter((n) => !isNaN(n) && n > 0);
-          if (pNums.length > 0) {
-            detectedPagesCount = Math.max(...pNums, 1);
+      let detectedCrawlStrategy: "aspnet-postback" | "query-page" | "site-links" | "explicit-urls" = "site-links";
+      let hasMorePages = false;
+      const initialPageNum = Math.max(parseInt(startPage, 10) || 1, 1);
+      const numPagesToFetch = Math.min(Math.max(parseInt(pagesCount, 10) || 1, 1), 25);
+
+      // Mode A: Explicit batch of discovered internal URLs (Site-Wide BFS Crawler)
+      if (Array.isArray(urls) && urls.length > 0) {
+        detectedCrawlStrategy = "explicit-urls";
+        const seedHost = normalizeDomainHost(new URL(seedUrl).hostname);
+        const batchUrls: string[] = [];
+
+        for (const rawItem of urls.slice(0, 10)) {
+          if (typeof rawItem !== "string") continue;
+          try {
+            const parsedItem = await validateSafeExternalUrl(rawItem);
+            if (normalizeDomainHost(parsedItem.hostname) === seedHost) {
+              batchUrls.push(parsedItem.toString());
+            }
+          } catch {
+            // Skip invalid/cross-domain URL
           }
         }
-      }
 
-      // Extract items from all fetched pages (HTML or Markdown)
-      let structuredItems: Array<{ phrase: string; jewish?: number; english?: number; simple?: number }> = [];
-      const seenPhrases = new Set<string>();
+        const results = await Promise.all(
+          batchUrls.map(async (u) => {
+            const fetched = await fetchSinglePage(u);
+            if (!fetched) return null;
+            return fetched.isMarkdown
+              ? extractMarkdownPageData(fetched.content, fetched.finalUrl)
+              : extractHtmlPageData(fetched.content, fetched.finalUrl);
+          })
+        );
 
-      for (const item of allFetched) {
-        if (item.isMarkdown) {
-          // Parse Markdown tables: | Phrase | Jewish | English | Simple |
-          const lines = item.content.split("\n");
-          for (const line of lines) {
-            if (!line.includes("|")) continue;
-            const cols = line.split("|").map((c) => c.trim()).filter((c) => c.length > 0);
-            if (cols.length >= 2) {
-              const phrase = cols[0].replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
-              if (
-                phrase.length >= 2 &&
-                !/^(word|phrase|gematria|jewish|english|simple|search|results|---|:---)/i.test(phrase)
-              ) {
-                const upper = phrase.toUpperCase();
-                if (!seenPhrases.has(upper)) {
-                  seenPhrases.add(upper);
-                  const nums = cols
-                    .slice(1)
-                    .map((c) => parseInt(c.replace(/[^\d]/g, ""), 10))
-                    .filter((n) => !isNaN(n));
-                  structuredItems.push({
-                    phrase,
-                    english: nums[1] !== undefined ? nums[1] : nums[0],
-                    simple: nums[2],
-                  });
+        results.forEach((r) => {
+          if (r) extractedPages.push(r);
+        });
+      } else {
+        // Mode B: Seed URL (detect ASP.NET postback pagination vs ?page= pagination vs general multi-page site)
+        const primaryRaw = await fetchSinglePage(
+          isGematrix && initialPageNum > 1
+            ? (() => {
+                const u = new URL(seedUrl);
+                u.searchParams.set("page", String(initialPageNum));
+                return u.toString();
+              })()
+            : seedUrl
+        );
+
+        if (primaryRaw) {
+          const aspState = !primaryRaw.isMarkdown ? extractAspNetState(primaryRaw.content) : null;
+
+          if (aspState && aspState.isAspNet && crawlMode !== "site") {
+            // ASP.NET WebForms GridView pagination (e.g. arithmosofia.com)
+            detectedCrawlStrategy = "aspnet-postback";
+            const maxVisible = Math.max(...aspState.visiblePages, 1);
+            detectedPagesCount = aspState.nextBlockPage ? Math.max(maxVisible, aspState.nextBlockPage) : maxVisible;
+            hasMorePages = Boolean(aspState.nextBlockPage);
+
+            let currentState = aspState;
+            let currentTargetUrl = primaryRaw.finalUrl || seedUrl;
+
+            // If startPage is beyond the first block (e.g., Page 11+), step block-by-block using "..." links
+            let guard = 0;
+            while (
+              !currentState.visiblePages.includes(initialPageNum) &&
+              currentState.nextBlockPage &&
+              initialPageNum >= currentState.nextBlockPage &&
+              guard < 25
+            ) {
+              guard++;
+              const nextHtml = await fetchAspNetPostbackPage(
+                currentTargetUrl,
+                currentState,
+                currentState.nextBlockPage
+              );
+              if (!nextHtml) break;
+              const nextState = extractAspNetState(nextHtml);
+              const nextMax = Math.max(...nextState.visiblePages, detectedPagesCount);
+              detectedPagesCount = nextState.nextBlockPage ? Math.max(nextMax, nextState.nextBlockPage) : nextMax;
+              hasMorePages = Boolean(nextState.nextBlockPage);
+              currentState = nextState;
+
+              if (nextState.visiblePages.includes(initialPageNum)) {
+                if (initialPageNum === Math.min(...nextState.visiblePages)) {
+                  // The block-hop response ALREADY returned initialPageNum's HTML!
+                  extractedPages.push(
+                    extractHtmlPageData(nextHtml, `${currentTargetUrl}#page=${initialPageNum}`, initialPageNum)
+                  );
                 }
+                break;
               }
             }
-          }
-        } else {
-          // Match HTML table rows
-          const trMatches = item.content.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) || [];
-          for (const tr of trMatches) {
-            const tdMatches = tr.match(/<td[^>]*>([\s\S]*?)<\/td>/gi);
-            if (tdMatches && tdMatches.length >= 2) {
-              const cellTexts = tdMatches.map((td) =>
-                td
-                  .replace(/<[^>]+>/g, " ")
-                  .replace(/&amp;/g, "&")
-                  .replace(/&#39;/g, "'")
-                  .replace(/&quot;/g, '"')
-                  .replace(/&nbsp;/g, " ")
-                  .replace(/\s+/g, " ")
-                  .trim()
+
+            const endPageTarget = initialPageNum + numPagesToFetch - 1;
+            const pagesNeeded: number[] = [];
+            for (let p = initialPageNum; p <= endPageTarget; p++) {
+              if (p === 1 && !extractedPages.some((ep) => ep.pageNumber === 1)) {
+                extractedPages.push(extractHtmlPageData(primaryRaw.content, currentTargetUrl, 1));
+              } else if (!extractedPages.some((ep) => ep.pageNumber === p)) {
+                pagesNeeded.push(p);
+              }
+            }
+
+            // Fetch requested pages using current ViewState (chunked by 4 to avoid flooding origin)
+            let blockIdx = 0;
+            while (blockIdx < pagesNeeded.length) {
+              const pageNum = pagesNeeded[blockIdx];
+              // Advance ViewState block if needed
+              if (!currentState.visiblePages.includes(pageNum)) {
+                if (currentState.nextBlockPage && pageNum >= currentState.nextBlockPage) {
+                  const hopHtml = await fetchAspNetPostbackPage(
+                    currentTargetUrl,
+                    currentState,
+                    currentState.nextBlockPage
+                  );
+                  if (!hopHtml) break;
+                  currentState = extractAspNetState(hopHtml);
+                  const nextMax = Math.max(...currentState.visiblePages, detectedPagesCount);
+                  detectedPagesCount = currentState.nextBlockPage
+                    ? Math.max(nextMax, currentState.nextBlockPage)
+                    : nextMax;
+                  hasMorePages = Boolean(currentState.nextBlockPage);
+                } else {
+                  // Page does not exist (past last page)
+                  break;
+                }
+              }
+
+              // Gather all pages in the current chunk that are visible in currentState
+              const visibleChunk: number[] = [];
+              while (
+                blockIdx < pagesNeeded.length &&
+                visibleChunk.length < 4 &&
+                currentState.visiblePages.includes(pagesNeeded[blockIdx])
+              ) {
+                visibleChunk.push(pagesNeeded[blockIdx]);
+                blockIdx++;
+              }
+
+              if (visibleChunk.length === 0) break;
+
+              const chunkResults = await Promise.all(
+                visibleChunk.map(async (p) => {
+                  const html = await fetchAspNetPostbackPage(currentTargetUrl, currentState, p);
+                  if (!html) return null;
+                  const parsed = extractHtmlPageData(html, `${currentTargetUrl}#page=${p}`, p);
+                  return { parsed, html };
+                })
               );
 
-              const rawPhrase = cellTexts[0];
-              if (
-                rawPhrase &&
-                rawPhrase.length >= 2 &&
-                !/^(word|phrase|gematria|jewish|english|simple|search|results)/i.test(rawPhrase)
-              ) {
-                const upper = rawPhrase.toUpperCase();
-                if (!seenPhrases.has(upper)) {
-                  seenPhrases.add(upper);
-                  const nums = cellTexts
-                    .slice(1)
-                    .map((c) => parseInt(c.replace(/[^\d]/g, ""), 10))
-                    .filter((n) => !isNaN(n));
-
-                  structuredItems.push({
-                    phrase: rawPhrase,
-                    jewish: nums[0],
-                    english: nums[1] !== undefined ? nums[1] : nums[0],
-                    simple: nums[2],
-                  });
+              for (const item of chunkResults) {
+                if (item) {
+                  extractedPages.push(item.parsed);
+                  const st = extractAspNetState(item.html);
+                  const m = Math.max(...st.visiblePages, 1);
+                  if (m > detectedPagesCount) detectedPagesCount = m;
+                  if (st.nextBlockPage) hasMorePages = true;
                 }
               }
             }
-          }
+          } else {
+            // Standard HTML / Markdown page
+            const primaryParsed = primaryRaw.isMarkdown
+              ? extractMarkdownPageData(primaryRaw.content, primaryRaw.finalUrl, initialPageNum)
+              : extractHtmlPageData(primaryRaw.content, primaryRaw.finalUrl, initialPageNum);
 
-          // Also match direct word links <a href="...word=...">Phrase</a>
-          const wordLinkRegex = /<a[^>]*href="[^"]*(?:word|query)=([^"&>]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-          let linkMatch;
-          while ((linkMatch = wordLinkRegex.exec(item.content)) !== null) {
-            const rawPhrase = linkMatch[2]
-              .replace(/<[^>]+>/g, "")
-              .replace(/&amp;/g, "&")
-              .replace(/&#39;/g, "'")
-              .replace(/&quot;/g, '"')
-              .replace(/&nbsp;/g, " ")
-              .trim();
+            extractedPages.push(primaryParsed);
 
-            if (rawPhrase && rawPhrase.length >= 2) {
-              const upper = rawPhrase.toUpperCase();
-              if (!seenPhrases.has(upper)) {
-                seenPhrases.add(upper);
-                structuredItems.push({
-                  phrase: rawPhrase,
+            const hasQueryPagination =
+              isGematrix || primaryParsed.totalQueryPagesDetected > 1 || new URL(seedUrl).searchParams.has("page");
+
+            if (hasQueryPagination && crawlMode !== "site") {
+              detectedCrawlStrategy = "query-page";
+              detectedPagesCount = primaryParsed.totalQueryPagesDetected;
+
+              if (numPagesToFetch > 1) {
+                const extraUrls: Array<{ page: number; u: string }> = [];
+                for (let p = initialPageNum + 1; p < initialPageNum + numPagesToFetch; p++) {
+                  if (detectedPagesCount > 1 && p > detectedPagesCount && !isGematrix) break;
+                  const pUrl = new URL(seedUrl);
+                  pUrl.searchParams.set("page", String(p));
+                  extraUrls.push({ page: p, u: pUrl.toString() });
+                }
+
+                const extraResults = await Promise.all(
+                  extraUrls.map(async ({ page, u }) => {
+                    const fetched = await fetchSinglePage(u);
+                    if (!fetched) return null;
+                    return fetched.isMarkdown
+                      ? extractMarkdownPageData(fetched.content, fetched.finalUrl, page)
+                      : extractHtmlPageData(fetched.content, fetched.finalUrl, page);
+                  })
+                );
+                extraResults.forEach((r) => {
+                  if (r) extractedPages.push(r);
+                });
+              }
+            } else {
+              // General website: return discovered internal links for site-wide BFS crawling!
+              detectedCrawlStrategy = "site-links";
+              const discoveredCount = primaryParsed.discoveredLinks.length;
+              detectedPagesCount = Math.max(1, discoveredCount + 1);
+              hasMorePages = discoveredCount > 0;
+
+              // If caller didn't pass `urls` and asked for multiple pages in one shot, crawl top discovered links right away
+              if (numPagesToFetch > 1 && crawlMode === "auto" && primaryParsed.discoveredLinks.length > 0) {
+                const visited = new Set<string>([primaryParsed.url]);
+                const extraLinks = primaryParsed.discoveredLinks
+                  .filter((l) => !visited.has(l))
+                  .slice(0, numPagesToFetch - 1);
+
+                const extraResults = await Promise.all(
+                  extraLinks.map(async (u) => {
+                    const fetched = await fetchSinglePage(u);
+                    if (!fetched) return null;
+                    return fetched.isMarkdown
+                      ? extractMarkdownPageData(fetched.content, fetched.finalUrl)
+                      : extractHtmlPageData(fetched.content, fetched.finalUrl);
+                  })
+                );
+                extraResults.forEach((r) => {
+                  if (r) extractedPages.push(r);
                 });
               }
             }
@@ -729,72 +1505,78 @@ ${selectedPrompt}
         }
       }
 
-      // Also clean full combined text for general isopsephy scanner
+      // Aggregate structured items, cleaned text, and discovered links across fetched pages
+      const structuredItems: Array<{
+        phrase: string;
+        meaning?: string;
+        jewish?: number;
+        english?: number;
+        simple?: number;
+        urlValue?: number;
+        sourceUrl?: string;
+        sourceTitle?: string;
+      }> = [];
+      const seenPhrases = new Set<string>();
+      const allDiscoveredLinks = new Set<string>();
       let combinedCleanedText = "";
-      for (const item of allFetched) {
-        const cleaned = item.content
-          .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
-          .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ")
-          .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, " ")
-          .replace(/<[^>]+>/g, " ")
-          .replace(/&nbsp;/g, " ")
-          .replace(/&amp;/g, "&")
-          .replace(/&lt;/g, "<")
-          .replace(/&gt;/g, ">")
-          .replace(/&quot;/g, '"')
-          .replace(/&#39;/g, "'")
-          .replace(/\s+/g, " ")
-          .trim();
-        combinedCleanedText += " " + cleaned;
-      }
 
-      if (combinedCleanedText.length > 500000) {
-        combinedCleanedText = combinedCleanedText.substring(0, 500000);
-      }
-
-      // If all remote network fetches were blocked, check if we can provide built-in corpus for target number
-      if (allFetched.length === 0 || (structuredItems.length === 0 && combinedCleanedText.length < 50)) {
-        const urlMatch = url.match(/(?:word|query|value)=(\d+)/i) || url.match(/\/(\d+)\/?$/);
-        const targetNum = urlMatch ? parseInt(urlMatch[1], 10) : NaN;
-        if (!isNaN(targetNum)) {
-          const offlineEnglishCorpus: Record<number, string[]> = {
-            666: ["COMPUTER", "NEW YORK", "MARK OF BEAST", "VACCINATION", "CORONA", "MONETARY", "SORCERIES", "INSANITY", "CALCULATE", "DRAGON", "IMAGE OF BEAST", "WITCHCRAFT", "TRANSHUMANISM", "LUCIFER", "BIO CHIP", "EUROPALACE", "ANCIENT MYSTERIES"],
-            888: ["JESUS", "MESSIAH", "KING OF KINGS", "THE LIGHT", "RESURRECTION", "DIVINE GRACE", "CHRIST LIGHT", "HOLY SPIRIT"],
-            777: ["GOLDEN RATIO", "DIVINE TRUTH", "COMPLETION", "WISDOM", "ETERNAL LIFE", "SEAL OF GOD"],
-            1119: ["SAINT JOHN", "APOCALYPSE", "THE REVELATION", "PATMOS", "LIGHT OF LOGOS"],
-            1480: ["CHRIST", "DIVINE GLORY", "IMMORTAL", "ALPHA AND OMEGA"],
-            2368: ["JESUS CHRIST", "LORD OF GLORY", "HOLY REDEEMER"],
-          };
-          if (offlineEnglishCorpus[targetNum]) {
-            offlineEnglishCorpus[targetNum].forEach((phrase) => {
-              if (!seenPhrases.has(phrase)) {
-                seenPhrases.add(phrase);
-                structuredItems.push({ phrase, english: targetNum });
-              }
-            });
-            combinedCleanedText = offlineEnglishCorpus[targetNum].join(" ");
-            allFetched.push({ content: combinedCleanedText, isMarkdown: true });
+      for (const page of extractedPages) {
+        for (const item of page.structuredItems) {
+          const key = item.phrase.toUpperCase();
+          if (!seenPhrases.has(key)) {
+            seenPhrases.add(key);
+            structuredItems.push(item);
           }
         }
+        page.discoveredLinks.forEach((l) => allDiscoveredLinks.add(l));
+        if (page.cleanedText) {
+          combinedCleanedText += "\n" + page.cleanedText;
+        }
+      }
+
+      if (combinedCleanedText.length > 600000) {
+        combinedCleanedText = combinedCleanedText.substring(0, 600000);
+      }
+
+      if (extractedPages.length === 0) {
+        return res.status(502).json({
+          success: false,
+          error: "Δεν κατέστη δυνατή η ανάκτηση περιεχομένου από την ιστοσελίδα.",
+        });
       }
 
       return res.json({
         success: true,
-        url,
+        url: seedUrl,
         startPage: initialPageNum,
-        endPage: initialPageNum + allFetched.length - 1,
+        endPage: initialPageNum + extractedPages.length - 1,
         totalPagesDetected: detectedPagesCount,
-        pagesFetched: allFetched.length,
+        pagesFetched: extractedPages.length,
+        hasMorePages,
+        detectedCrawlStrategy,
         isGematrix,
+        isArithmosofia,
+        discoveredLinks: Array.from(allDiscoveredLinks).slice(0, 500),
+        pages: extractedPages.map((p) => ({
+          url: p.url,
+          title: p.title,
+          pageNumber: p.pageNumber,
+          structuredItems: p.structuredItems.slice(0, 1000),
+          cleanedText: p.cleanedText.slice(0, 120000),
+          discoveredLinks: p.discoveredLinks.slice(0, 200),
+        })),
         structuredItemsCount: structuredItems.length,
-        structuredItems: structuredItems.slice(0, 3000),
+        structuredItems: structuredItems.slice(0, 4000),
         extractedText: combinedCleanedText.trim(),
       });
     } catch (error: any) {
       console.error("Fetch URL error:", error);
       return res.status(500).json({
         success: false,
-        error: error.name === "AbortError" ? "Χρονικό όριο σύνδεσης (Timeout 12s)." : (error.message || "Σφάλμα ανάγνωσης ιστοσελίδας"),
+        error:
+          error.name === "AbortError"
+            ? "Χρονικό όριο σύνδεσης (Timeout)."
+            : error.message || "Σφάλμα ανάγνωσης ιστοσελίδας",
       });
     }
   });

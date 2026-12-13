@@ -170,6 +170,7 @@ export const GoldenVersesExportModal: React.FC<GoldenVersesExportModalProps> = (
         cacheBust: true,
         pixelRatio: 2,
         quality: 1,
+        fontEmbedCSS: "",
       });
       const link = document.createElement("a");
       const cleanTitle = docTitle.replace(/[^a-zA-Z0-9α-ωΑ-Ωά-ώΆ-Ώ]/g, "_").slice(0, 30);
@@ -196,6 +197,7 @@ export const GoldenVersesExportModal: React.FC<GoldenVersesExportModalProps> = (
         cacheBust: true,
         pixelRatio: 2,
         quality: 1,
+        fontEmbedCSS: "",
       });
       if (!blob) throw new Error("Could not create blob");
 
@@ -233,6 +235,7 @@ export const GoldenVersesExportModal: React.FC<GoldenVersesExportModalProps> = (
         cacheBust: true,
         pixelRatio: 2,
         quality: 0.98,
+        fontEmbedCSS: "",
       });
 
       const img = new Image();

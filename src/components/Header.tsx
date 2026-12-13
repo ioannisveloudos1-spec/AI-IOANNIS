@@ -36,8 +36,14 @@ import {
   BookOpenCheck,
   Smartphone,
   Waves,
+  Play,
+  Pause,
+  Music,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import appLogoImg from "../assets/images/ego_eimi_logo_1787417709332.jpg";
+import { globalAppAudio } from "../utils/globalAppAudio";
 
 interface HeaderProps {
   currentTab: TabType;
@@ -102,6 +108,17 @@ export const Header: React.FC<HeaderProps> = ({
   const [canScrollLeft, setCanScrollLeft] = useState<boolean>(false);
   const [canScrollRight, setCanScrollRight] = useState<boolean>(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState<boolean>(false);
+  const [isAudioPlaying, setIsAudioPlaying] = useState<boolean>(globalAppAudio.isPlaying());
+  const [hasGlobalAudio, setHasGlobalAudio] = useState<boolean>(globalAppAudio.hasAudio());
+
+  useEffect(() => {
+    globalAppAudio.initAudioCheck().then((has) => setHasGlobalAudio(has));
+    const unsubscribe = globalAppAudio.subscribe(() => {
+      setIsAudioPlaying(globalAppAudio.isPlaying());
+      setHasGlobalAudio(globalAppAudio.hasAudio());
+    });
+    return () => unsubscribe();
+  }, []);
 
   const checkScroll = () => {
     if (navScrollRef.current) {
@@ -489,6 +506,49 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-emerald-950 animate-pulse ml-0.5" title="Προσωπικό κλειδί ενεργό" />
                 ) : (
                   <span className="w-1.5 h-1.5 rounded-full bg-[#8c7e6c] ml-0.5" />
+                )}
+              </button>
+
+              {/* Persistent Audio Play/Pause Button (MP3 Audio Player) */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasGlobalAudio) {
+                    globalAppAudio.togglePlayPause();
+                  } else if (onOpenPortalGate) {
+                    onOpenPortalGate();
+                  }
+                }}
+                id="header-audio-play-pause-btn"
+                className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg sm:rounded-xl border relative h-8 sm:h-9 transition-all cursor-pointer ${
+                  isAudioPlaying
+                    ? isLight
+                      ? "bg-amber-600 text-white border-amber-700 shadow-md ring-2 ring-amber-500/40"
+                      : isEthereal
+                      ? "bg-[#0284c7] text-[#040816] border-[#38bdf8] shadow-md ring-2 ring-[#38bdf8]/50 font-bold"
+                      : isCyberTech
+                      ? "bg-[#059669] text-[#022c22] border-[#10b981] shadow-md ring-2 ring-[#10b981]/50 font-bold"
+                      : "bg-[#ffd700] text-black border-amber-400 shadow-md ring-2 ring-amber-400/50 font-bold"
+                    : secondaryBtnClass
+                }`}
+                title={
+                  hasGlobalAudio
+                    ? isAudioPlaying
+                      ? "Παύση αναπαραγωγής κομματιού MP3"
+                      : "Αναπαραγωγή κομματιού MP3"
+                    : "Φόρτωση / Επιλογή MP3 στην Πύλη"
+                }
+              >
+                {isAudioPlaying ? (
+                  <Pause className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+                ) : (
+                  <Play className={`w-3.5 h-3.5 shrink-0 ${secondaryIconClass}`} />
+                )}
+                <span className="text-[11px] sm:text-xs font-sans font-medium whitespace-nowrap">
+                  {isAudioPlaying ? "Παύση Ήχου" : "Ήχος MP3"}
+                </span>
+                {isAudioPlaying && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-emerald-950 animate-ping ml-0.5" />
                 )}
               </button>
             </div>

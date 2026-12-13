@@ -251,14 +251,14 @@ const PRESET_TARGETS = [
 
 const PRESET_URLS = [
   {
-    name: "Arithmosofia: 666",
-    url: "http://www.arithmosofia.com/ResultsByValue.aspx?value=666",
-    desc: "Βάση ισοψηφιών αρχαίων & εκκλησιαστικών κειμένων",
+    name: "Arithmosofia: 666 (7 Σελίδες)",
+    url: "https://www.arithmosofia.com/ResultsByValue.aspx?value=666",
+    desc: "Βάση ισοψηφιών — αυτόματη σάρωση όλων των σελίδων (1-7)",
   },
   {
     name: "Βικιπαίδεια: Ισοψηφία",
     url: "https://el.wikipedia.org/wiki/%CE%99%CF%83%CE%BF%CF%88%CE%B7%CF%86%CE%AF%CE%B1",
-    desc: "Ιστορικό άρθρο για την αρχαία ελληνική ισοψηφία",
+    desc: "Ιστορικό άρθρο & εσωτερικοί σύνδεσμοι για την αρχαία ελληνική ισοψηφία",
   },
   {
     name: "Πλάτων - Τίμαιος (Βικιθήκη)",
@@ -267,8 +267,8 @@ const PRESET_URLS = [
   },
   {
     name: "Ευαγγέλιο κατά Ιωάννη (Κεφ. 1)",
-    url: "https://el.wikisource.org/wiki/%CE%9A%CE%B1%CF%84%CE%AC_%CE%99%CF%89%CE%AC%CE%BD%CE%BD%CE%B7%CE%BD#%CE%9A%CE%B5%CF%86%CE%AC%CE%BB%CE%B1%CE%B9%CE%BF%CE%BD_1",
-    desc: "«Ἐν ἀρχῇ ἦν ὁ Λόγος»",
+    url: "https://el.wikisource.org/wiki/%CE%9A%CE%B1%CF%84%CE%AC_%CE%99%CF%89%CE%AC%CE%BD%CE%BD%CE%B7%CE%BD",
+    desc: "«Ἐν ἀρχῇ ἦν ὁ Λόγος» & όλα τα κεφάλαια",
   },
 ];
 
@@ -306,6 +306,8 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
   const [crawlEndPage, setCrawlEndPage] = useState<number>(10);
   const [crawlBatchChunkSize, setCrawlBatchChunkSize] = useState<number>(10);
   const [crawlAppendMode, setCrawlAppendMode] = useState<boolean>(true);
+  const [siteCrawlMode, setSiteCrawlMode] = useState<"auto" | "pagination" | "single">("auto");
+  const [maxSitePages, setMaxSitePages] = useState<number>(50);
   const [crawlerProgress, setCrawlerProgress] = useState<{
     currentStart: number;
     currentEnd: number;
@@ -335,7 +337,14 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
   } | null>(null);
 
   const [urlScannedMatches, setUrlScannedMatches] = useState<
-    Array<{ text: string; value: number; count: number; translation?: string | null; meaning?: string }>
+    Array<{
+      text: string;
+      value: number;
+      count: number;
+      translation?: string | null;
+      meaning?: string;
+      sourceUrl?: string;
+    }>
   >([]);
   const [urlResultsSearch, setUrlResultsSearch] = useState<string>("");
   const [urlResultsSort, setUrlResultsSort] = useState<"count_desc" | "alpha_asc" | "length_desc" | "value_asc">("count_desc");
@@ -581,19 +590,18 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
     ];
 
     const rows = urlScannedMatches.map((m) => {
-      const topic = categorizeTerm(m.text, m.translation || undefined);
-      const isPhrase = m.text.trim().includes(" ");
+      const topic = categorizeTerm(m.text, m.translation || m.meaning || undefined);
       const wordCount = m.text.trim().split(/\s+/).length;
       return [
         m.text,
-        m.translation || "",
+        m.meaning || m.translation || "",
         m.value,
         calculatePythmen(m.value),
         numberToGreekNumeral(m.value),
         m.count,
         wordCount,
         topic.name,
-        lastCrawledRange ? `${targetUrl} (Σελ. ${lastCrawledRange.start}-${lastCrawledRange.end})` : targetUrl,
+        m.sourceUrl || (lastCrawledRange ? `${targetUrl} (Σελ. ${lastCrawledRange.start}-${lastCrawledRange.end})` : targetUrl),
       ];
     });
 
@@ -819,239 +827,379 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
     setIsFetchingUrl(false);
   };
 
-  // Function to start flexible Multi-Page Range Crawler (e.g. 10-20, 10-50, 10-500, or All pages)
+  // Helper: normalize Greek Stigma written as Latin 's' inside Greek phrases (e.g. ΧΞs on arithmosofia.com)
+  const computeWebPhraseIsopsephy = (phrase: string, sys: NumberingSystem): number => {
+    const trimmed = phrase.trim();
+    if (!trimmed) return 0;
+    if (
+      sys === NumberingSystem.IONIAN &&
+      /[\u0370-\u03FF\u1F00-\u1FFF]/.test(trimmed) &&
+      /[sS]/.test(trimmed) &&
+      !/[a-rt-zA-RT-Z]/.test(trimmed)
+    ) {
+      return calculateIsopsephy(trimmed.replace(/[sS]/g, "Ϛ"), sys);
+    }
+    return calculateIsopsephy(trimmed, sys);
+  };
+
+  // Extract all matching single words AND multi-word phrases (sliding window 1..12 words) from clean webpage text
+  const extractMatchingPhrasesFromPageText = (
+    pageText: string,
+    activeSys: NumberingSystem,
+    targetFilterNum: number,
+    sourceUrl: string,
+    recordMatch: (phrase: string, val: number, meaning?: string, srcUrl?: string) => void
+  ) => {
+    const isEnglishSystem =
+      activeSys === NumberingSystem.ENGLISH_BASE6 || activeSys === NumberingSystem.ENGLISH_SIMPLE;
+    const segments = pageText.split(/[\r\n.!?;·•|]+/);
+
+    for (const seg of segments) {
+      const cleanedSeg = isEnglishSystem
+        ? seg.replace(/[^a-zA-Z\s]/g, " ")
+        : seg.replace(/[^\u0370-\u03FF\u1F00-\u1FFF\s]/g, " ");
+
+      const tokens = cleanedSeg
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 1);
+
+      if (tokens.length === 0) continue;
+
+      if (!isNaN(targetFilterNum) && targetFilterNum > 0) {
+        const tokenVals = tokens.map((t) => computeWebPhraseIsopsephy(t, activeSys));
+        const maxPhraseWords = 12;
+
+        for (let start = 0; start < tokens.length; start++) {
+          if (tokenVals[start] <= 0) continue;
+          let sum = 0;
+          const maxEnd = Math.min(tokens.length, start + maxPhraseWords);
+          for (let end = start; end < maxEnd; end++) {
+            const v = tokenVals[end];
+            if (v <= 0) break;
+            sum += v;
+
+            if (sum === targetFilterNum) {
+              // Single-word match requires >= 2 letters
+              if (end === start && tokens[start].length < 2) continue;
+              const candidate = tokens.slice(start, end + 1).join(" ").toUpperCase();
+              if (!isMeaninglessJunk(candidate)) {
+                recordMatch(candidate, sum, undefined, sourceUrl);
+              }
+              break;
+            }
+            if (sum > targetFilterNum) break;
+          }
+        }
+      } else {
+        // Without a target filter, collect valid single words (>= 2 letters)
+        for (const t of tokens) {
+          if (t.length < 2) continue;
+          const upper = t.toUpperCase();
+          if (isMeaninglessJunk(upper)) continue;
+          const val = computeWebPhraseIsopsephy(upper, activeSys);
+          if (val > 0) {
+            recordMatch(upper, val, undefined, sourceUrl);
+          }
+        }
+      }
+    }
+  };
+
+  // Site-Wide & Multi-Page Range Crawler (handles ASP.NET PostBack, Query Pagination, and BFS Internal Link Discovery)
   const handleStartRangeCrawler = async (
     customStart?: number,
     customEnd?: number,
     forceAppend?: boolean
   ) => {
-    let fetchUrl = targetUrl.trim();
-    if (!fetchUrl || !fetchUrl.startsWith("http")) {
+    const fetchUrl = targetUrl.trim();
+    if (!fetchUrl || (!fetchUrl.startsWith("http://") && !fetchUrl.startsWith("https://"))) {
       setUrlFetchError("Παρακαλώ εισάγετε ένα έγκυρο URL που ξεκινά με http:// ή https://");
       return;
     }
 
     const startP = Math.max(1, customStart !== undefined ? customStart : crawlStartPage);
-    const endP = Math.max(startP, customEnd !== undefined ? customEnd : crawlEndPage);
+    const requestedEndP = Math.max(startP, customEnd !== undefined ? customEnd : crawlEndPage);
     const shouldAppend = forceAppend !== undefined ? forceAppend : crawlAppendMode;
+    const activeSys = urlGematriaSystem;
+    const targetFilterNum = parseInt(filterTargetFromUrl, 10);
 
     setIsRangeCrawling(true);
     setIsFetchingUrl(true);
     setUrlFetchError(null);
     abortCrawlerRef.current = false;
 
-    // Word frequency map initialized with existing items if appending
-    const wordFreqMap = new Map<string, { value: number; count: number; translation?: string | null }>();
+    const wordFreqMap = new Map<
+      string,
+      { value: number; count: number; translation?: string | null; meaning?: string; sourceUrl?: string }
+    >();
     if (shouldAppend && urlScannedMatches.length > 0) {
       urlScannedMatches.forEach((item) => {
         wordFreqMap.set(item.text, {
           value: item.value,
           count: item.count,
           translation: item.translation,
+          meaning: item.meaning,
+          sourceUrl: item.sourceUrl,
         });
       });
     }
 
-    const totalPagesToCrawl = endP - startP + 1;
-    const chunkSize = Math.min(Math.max(crawlBatchChunkSize, 1), 25);
-    let currentBatchStart = startP;
-    let totalProcessedPages = 0;
-    const usedEnginesSet = new Set<string>();
-
-    setCrawlerProgress({
-      currentStart: startP,
-      currentEnd: Math.min(endP, startP + chunkSize - 1),
-      targetStart: startP,
-      targetEnd: endP,
-      percent: 5,
-      statusText: `Έναρξη σάρωσης εύρους σελίδων ${startP} έως ${endP} (${totalPagesToCrawl} σελίδες)...`,
-      totalFound: wordFreqMap.size,
-    });
-
-    const targetFilterNum = parseInt(filterTargetFromUrl);
-    const isEnglishSystem =
-      urlGematriaSystem === NumberingSystem.ENGLISH_BASE6 ||
-      urlGematriaSystem === NumberingSystem.ENGLISH_SIMPLE;
-    const activeSys = urlGematriaSystem;
-
-    try {
-      while (currentBatchStart <= endP) {
-        if (abortCrawlerRef.current) {
-          break;
-        }
-
-        const batchCount = Math.min(chunkSize, endP - currentBatchStart + 1);
-        const batchEnd = currentBatchStart + batchCount - 1;
-
-        const currentPct = Math.round((totalProcessedPages / totalPagesToCrawl) * 100);
-        setCrawlerProgress({
-          currentStart: currentBatchStart,
-          currentEnd: batchEnd,
-          targetStart: startP,
-          targetEnd: endP,
-          percent: Math.max(5, Math.min(95, currentPct)),
-          statusText: `Σάρωση σελίδων ${currentBatchStart} έως ${batchEnd} (Ολοκληρώθηκαν ${totalProcessedPages}/${totalPagesToCrawl} σελίδες)...`,
-          totalFound: wordFreqMap.size,
+    const recordMatch = (phrase: string, val: number, meaning?: string, srcUrl?: string) => {
+      const prev = wordFreqMap.get(phrase);
+      if (prev) {
+        prev.count += 1;
+        if (!prev.meaning && meaning) prev.meaning = meaning;
+        if (!prev.sourceUrl && srcUrl) prev.sourceUrl = srcUrl;
+      } else {
+        wordFreqMap.set(phrase, {
+          value: val,
+          count: 1,
+          translation: translateEnglishToGreek(phrase),
+          meaning,
+          sourceUrl: srcUrl,
         });
+      }
+    };
 
-        // Request batch using universal fetcher (backend API + Jina Reader + CORS proxies for Android APK & Netlify)
-        const data = await fetchWebPageUniversal(fetchUrl, currentBatchStart, batchCount);
+    const flushLiveMatches = () => {
+      const currentLiveMatches = Array.from(wordFreqMap.entries()).map(([txt, info]) => ({
+        text: txt,
+        value: info.value,
+        count: info.count,
+        translation: info.translation || translateEnglishToGreek(txt),
+        meaning: info.meaning,
+        sourceUrl: info.sourceUrl,
+      }));
+      setUrlScannedMatches(currentLiveMatches);
+    };
 
-        if (!data || !data.success) {
-          console.warn(`Σφάλμα στο batch ${currentBatchStart}-${batchEnd}:`, data?.error);
-        } else {
-          if (data.engineUsed) {
-            usedEnginesSet.add(data.engineUsed);
-          }
-          if (data.totalPagesDetected) {
-            setUrlDetectedPages(data.totalPagesDetected);
-          }
+    const processFetchedResponse = (data: any) => {
+      if (!data) return;
+      if (data.totalPagesDetected) {
+        setUrlDetectedPages(data.totalPagesDetected);
+      }
 
-          // Extract structured table items (e.g. Gematrix.org)
-          if (data.structuredItems && data.structuredItems.length > 0) {
-            data.structuredItems.forEach((item: { phrase: string; english?: number; simple?: number }) => {
-              const phraseUpper = item.phrase.trim().toUpperCase();
-
-              // Discard gibberish, symbols-only, or junk web artifacts
-              if (isMeaninglessJunk(phraseUpper)) return;
+      const pagesList = Array.isArray(data.pages) && data.pages.length > 0 ? data.pages : null;
+      if (pagesList) {
+        for (const page of pagesList) {
+          const pUrl = page.url || fetchUrl;
+          if (Array.isArray(page.structuredItems) && page.structuredItems.length > 0) {
+            page.structuredItems.forEach((item: any) => {
+              const phraseUpper = (item.phrase || "").trim().toUpperCase();
+              if (!phraseUpper || isMeaninglessJunk(phraseUpper)) return;
 
               let val = 0;
               if (activeSys === NumberingSystem.ENGLISH_BASE6) {
-                val =
-                  item.english !== undefined && item.english > 0
-                    ? item.english
-                    : calculateIsopsephy(phraseUpper, activeSys);
+                val = item.english && item.english > 0 ? item.english : computeWebPhraseIsopsephy(phraseUpper, activeSys);
               } else if (activeSys === NumberingSystem.ENGLISH_SIMPLE) {
-                val =
-                  item.simple !== undefined && item.simple > 0
-                    ? item.simple
-                    : calculateIsopsephy(phraseUpper, activeSys);
+                val = item.simple && item.simple > 0 ? item.simple : computeWebPhraseIsopsephy(phraseUpper, activeSys);
               } else {
-                val = calculateIsopsephy(phraseUpper, activeSys);
-              }
-
-              if (val > 0) {
-                if (!isNaN(targetFilterNum) && targetFilterNum > 0) {
-                  if (val === targetFilterNum) {
-                    const prev = wordFreqMap.get(phraseUpper);
-                    if (prev) {
-                      prev.count += 1;
-                    } else {
-                      wordFreqMap.set(phraseUpper, {
-                        value: val,
-                        count: 1,
-                        translation: translateEnglishToGreek(phraseUpper),
-                      });
-                    }
-                  }
-                } else {
-                  const prev = wordFreqMap.get(phraseUpper);
-                  if (prev) {
-                    prev.count += 1;
-                  } else {
-                    wordFreqMap.set(phraseUpper, {
-                      value: val,
-                      count: 1,
-                      translation: translateEnglishToGreek(phraseUpper),
-                    });
-                  }
+                val = computeWebPhraseIsopsephy(phraseUpper, activeSys);
+                // If source explicitly lists this entry under ?value=N (e.g. arithmosofia.com) and value matches target
+                if (val !== targetFilterNum && item.urlValue && item.urlValue === targetFilterNum) {
+                  val = item.urlValue;
                 }
               }
+
+              if (val > 0 && (isNaN(targetFilterNum) || targetFilterNum <= 0 || val === targetFilterNum)) {
+                recordMatch(phraseUpper, val, item.meaning, item.sourceUrl || pUrl);
+              }
             });
-          } else if (data.extractedText) {
-            // Fallback text tokenizer for regular web pages
-            const text = data.extractedText;
-            let words: string[] = [];
-            if (isEnglishSystem) {
-              words = text
-                .replace(/[^a-zA-Z\s]/g, " ")
-                .split(/\s+/)
-                .filter((w: string) => w.length >= 2);
+          } else if (page.cleanedText) {
+            extractMatchingPhrasesFromPageText(page.cleanedText, activeSys, targetFilterNum, pUrl, recordMatch);
+          }
+        }
+      } else {
+        if (Array.isArray(data.structuredItems) && data.structuredItems.length > 0) {
+          data.structuredItems.forEach((item: any) => {
+            const phraseUpper = (item.phrase || "").trim().toUpperCase();
+            if (!phraseUpper || isMeaninglessJunk(phraseUpper)) return;
+
+            let val = 0;
+            if (activeSys === NumberingSystem.ENGLISH_BASE6) {
+              val = item.english && item.english > 0 ? item.english : computeWebPhraseIsopsephy(phraseUpper, activeSys);
+            } else if (activeSys === NumberingSystem.ENGLISH_SIMPLE) {
+              val = item.simple && item.simple > 0 ? item.simple : computeWebPhraseIsopsephy(phraseUpper, activeSys);
             } else {
-              words = text
-                .replace(/[^\u0370-\u03FF\u1F00-\u1FFF\s]/g, " ")
-                .split(/\s+/)
-                .filter((w: string) => w.length >= 2);
+              val = computeWebPhraseIsopsephy(phraseUpper, activeSys);
+              if (val !== targetFilterNum && item.urlValue && item.urlValue === targetFilterNum) {
+                val = item.urlValue;
+              }
             }
 
-            words.forEach((w: string) => {
-              const upper = w.toUpperCase();
-              if (isMeaninglessJunk(upper)) return;
-
-              const val = calculateIsopsephy(upper, activeSys);
-              if (val > 0) {
-                if (!isNaN(targetFilterNum) && targetFilterNum > 0) {
-                  if (val === targetFilterNum) {
-                    const prev = wordFreqMap.get(upper);
-                    if (prev) prev.count += 1;
-                    else
-                      wordFreqMap.set(upper, {
-                        value: val,
-                        count: 1,
-                        translation: translateEnglishToGreek(upper),
-                      });
-                  }
-                } else {
-                  const prev = wordFreqMap.get(upper);
-                  if (prev) prev.count += 1;
-                  else
-                    wordFreqMap.set(upper, {
-                      value: val,
-                      count: 1,
-                      translation: translateEnglishToGreek(upper),
-                    });
-                }
-              }
-            });
-          }
-
-          // Update state live after each batch so user sees results dynamically
-          const currentLiveMatches = Array.from(wordFreqMap.entries()).map(([txt, info]) => ({
-            text: txt,
-            value: info.value,
-            count: info.count,
-            translation: info.translation || translateEnglishToGreek(txt),
-          }));
-          setUrlScannedMatches(currentLiveMatches);
-        }
-
-        totalProcessedPages += batchCount;
-        currentBatchStart += batchCount;
-
-        // Brief breathing delay so UI updates smoothly and host is not flooded
-        if (currentBatchStart <= endP && !abortCrawlerRef.current) {
-          await new Promise((resolve) => setTimeout(resolve, 150));
+            if (val > 0 && (isNaN(targetFilterNum) || targetFilterNum <= 0 || val === targetFilterNum)) {
+              recordMatch(phraseUpper, val, item.meaning, item.sourceUrl || fetchUrl);
+            }
+          });
+        } else if (data.extractedText) {
+          extractMatchingPhrasesFromPageText(data.extractedText, activeSys, targetFilterNum, fetchUrl, recordMatch);
         }
       }
+    };
 
-      // If no items were retrieved due to webview network barriers, auto-populate from offline corpus
-      if (wordFreqMap.size === 0 && !isNaN(targetFilterNum) && targetFilterNum > 0) {
-        if (activeSys === NumberingSystem.ENGLISH_BASE6 && ENGLISH_BASE6_CORPUS[targetFilterNum]) {
-          ENGLISH_BASE6_CORPUS[targetFilterNum].forEach((item) => {
-            wordFreqMap.set(item.text, {
-              value: targetFilterNum,
-              count: 1,
-              translation: item.meaning,
-            });
-          });
-        } else if (activeSys === NumberingSystem.IONIAN && GREEK_IONIAN_CORPUS[targetFilterNum]) {
-          GREEK_IONIAN_CORPUS[targetFilterNum].forEach((item) => {
-            wordFreqMap.set(item.text, {
-              value: targetFilterNum,
-              count: 1,
-              translation: item.meaning,
-            });
-          });
-        }
+    const usedEnginesSet = new Set<string>();
+    let totalProcessedPages = 0;
+    let latestDetectedMax = 1;
+    let latestHasMore = false;
 
-        if (wordFreqMap.size > 0) {
-          const fallbackMatches = Array.from(wordFreqMap.entries()).map(([txt, info]) => ({
-            text: txt,
-            value: info.value,
-            count: info.count,
-            translation: info.translation || translateEnglishToGreek(txt),
-          }));
-          setUrlScannedMatches(fallbackMatches);
+    try {
+      const effectiveMode =
+        siteCrawlMode === "single" ? "single" : siteCrawlMode === "pagination" ? "pagination" : "auto";
+      const firstBatchSize =
+        siteCrawlMode === "single"
+          ? 1
+          : siteCrawlMode === "auto"
+          ? Math.min(Math.max(crawlBatchChunkSize, 1), 10)
+          : Math.min(Math.max(crawlBatchChunkSize, 1), requestedEndP - startP + 1);
+
+      setCrawlerProgress({
+        currentStart: startP,
+        currentEnd: startP + firstBatchSize - 1,
+        targetStart: startP,
+        targetEnd: siteCrawlMode === "auto" ? maxSitePages : requestedEndP,
+        percent: 5,
+        statusText: `Σύνδεση με ${fetchUrl} και ανίχνευση δομής σελίδων...`,
+        totalFound: wordFreqMap.size,
+      });
+
+      const firstData = await fetchWebPageUniversal(fetchUrl, startP, firstBatchSize, {
+        crawlMode: effectiveMode,
+      });
+
+      if (!firstData || !firstData.success) {
+        setUrlFetchError(firstData?.error || "Δεν κατέστη δυνατή η ανάκτηση της ιστοσελίδας.");
+        return;
+      }
+
+      if (firstData.engineUsed) usedEnginesSet.add(firstData.engineUsed);
+      totalProcessedPages += firstData.pagesFetched || 1;
+      latestDetectedMax = firstData.totalPagesDetected || 1;
+      latestHasMore = Boolean(firstData.hasMorePages);
+      processFetchedResponse(firstData);
+      flushLiveMatches();
+
+      const strategy = firstData.detectedCrawlStrategy;
+
+      if (siteCrawlMode !== "single") {
+        if (strategy === "aspnet-postback" || strategy === "query-page") {
+          // Paginated source (e.g. arithmosofia.com or gematrix.org)
+          let targetEndPage =
+            siteCrawlMode === "auto"
+              ? Math.min(latestHasMore ? maxSitePages : latestDetectedMax, maxSitePages)
+              : requestedEndP;
+
+          let nextPage = startP + (firstData.pagesFetched || firstBatchSize);
+          const chunkSize = Math.min(Math.max(crawlBatchChunkSize, 1), 25);
+
+          while (nextPage <= targetEndPage && !abortCrawlerRef.current) {
+            if (siteCrawlMode === "auto" && !latestHasMore && nextPage > latestDetectedMax) {
+              break;
+            }
+
+            const batchCount = Math.min(chunkSize, targetEndPage - nextPage + 1);
+            const batchEnd = nextPage + batchCount - 1;
+            const pct = Math.round((totalProcessedPages / Math.max(1, targetEndPage - startP + 1)) * 100);
+
+            setCrawlerProgress({
+              currentStart: nextPage,
+              currentEnd: batchEnd,
+              targetStart: startP,
+              targetEnd: targetEndPage,
+              percent: Math.max(10, Math.min(95, pct)),
+              statusText: `Σάρωση σελίδων ${nextPage} έως ${batchEnd} (${totalProcessedPages}/${targetEndPage})...`,
+              totalFound: wordFreqMap.size,
+            });
+
+            const batchData = await fetchWebPageUniversal(fetchUrl, nextPage, batchCount, {
+              crawlMode: "pagination",
+            });
+            if (!batchData || !batchData.success || (batchData.pagesFetched || 0) === 0) {
+              break;
+            }
+            if (batchData.engineUsed) usedEnginesSet.add(batchData.engineUsed);
+            totalProcessedPages += batchData.pagesFetched || batchCount;
+            if (batchData.totalPagesDetected && batchData.totalPagesDetected > latestDetectedMax) {
+              latestDetectedMax = batchData.totalPagesDetected;
+            }
+            latestHasMore = Boolean(batchData.hasMorePages);
+            if (siteCrawlMode === "auto" && !latestHasMore) {
+              targetEndPage = Math.min(latestDetectedMax, maxSitePages);
+            }
+
+            processFetchedResponse(batchData);
+            flushLiveMatches();
+
+            nextPage += batchData.pagesFetched || batchCount;
+            if (!latestHasMore && nextPage > latestDetectedMax) {
+              break;
+            }
+            if (nextPage <= targetEndPage && !abortCrawlerRef.current) {
+              await new Promise((r) => setTimeout(r, 150));
+            }
+          }
+        } else if (strategy === "site-links") {
+          // General Website: Breadth-First Internal Link Crawler across every discovered sub-page
+          const visitedUrls = new Set<string>();
+          visitedUrls.add(fetchUrl);
+          if (Array.isArray(firstData.pages)) {
+            firstData.pages.forEach((p) => visitedUrls.add(p.url));
+          }
+
+          const urlQueue: string[] = [];
+          const enqueueLinks = (links?: string[]) => {
+            if (!Array.isArray(links)) return;
+            for (const link of links) {
+              if (!visitedUrls.has(link) && !urlQueue.includes(link)) {
+                urlQueue.push(link);
+              }
+            }
+          };
+          enqueueLinks(firstData.discoveredLinks);
+          if (Array.isArray(firstData.pages)) {
+            firstData.pages.forEach((p) => enqueueLinks(p.discoveredLinks));
+          }
+
+          const targetMaxPages = siteCrawlMode === "auto" ? maxSitePages : Math.min(requestedEndP - startP + 1, 250);
+          const batchUrlCount = 5;
+
+          while (urlQueue.length > 0 && totalProcessedPages < targetMaxPages && !abortCrawlerRef.current) {
+            const remainingBudget = targetMaxPages - totalProcessedPages;
+            const nextBatch = urlQueue.splice(0, Math.min(batchUrlCount, remainingBudget));
+            nextBatch.forEach((u) => visitedUrls.add(u));
+
+            const pct = Math.round((totalProcessedPages / Math.max(1, Math.min(targetMaxPages, totalProcessedPages + urlQueue.length + nextBatch.length))) * 100);
+            setCrawlerProgress({
+              currentStart: totalProcessedPages + 1,
+              currentEnd: totalProcessedPages + nextBatch.length,
+              targetStart: 1,
+              targetEnd: Math.min(targetMaxPages, visitedUrls.size + urlQueue.length),
+              percent: Math.max(10, Math.min(95, pct)),
+              statusText: `Σάρωση ${nextBatch.length} εσωτερικών σελίδων (Σαρώθηκαν: ${totalProcessedPages}, Σε ουρά: ${urlQueue.length})...`,
+              totalFound: wordFreqMap.size,
+            });
+
+            const batchData = await fetchWebPageUniversal(fetchUrl, 1, nextBatch.length, {
+              urls: nextBatch,
+              crawlMode: "site",
+            });
+
+            if (batchData && batchData.success) {
+              if (batchData.engineUsed) usedEnginesSet.add(batchData.engineUsed);
+              totalProcessedPages += batchData.pagesFetched || nextBatch.length;
+              processFetchedResponse(batchData);
+              flushLiveMatches();
+
+              enqueueLinks(batchData.discoveredLinks);
+              if (Array.isArray(batchData.pages)) {
+                batchData.pages.forEach((p) => enqueueLinks(p.discoveredLinks));
+              }
+            }
+
+            if (urlQueue.length > 0 && totalProcessedPages < targetMaxPages && !abortCrawlerRef.current) {
+              await new Promise((r) => setTimeout(r, 150));
+            }
+          }
         }
       }
 
@@ -1062,6 +1210,7 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
           value: info.value,
           count: info.count,
           translation: info.translation || translateEnglishToGreek(txt),
+          meaning: info.meaning,
         }));
         const newSession: SavedCrawledDatabaseSession = {
           id: "crawl_" + Date.now(),
@@ -1072,10 +1221,10 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
             hour: "2-digit",
             minute: "2-digit",
           }),
-          title: `Σάρωση Σελ. ${startP}-${endP} (${filterTargetFromUrl ? "Στόχος " + filterTargetFromUrl : "Όλα"})`,
+          title: `Σάρωση ${totalProcessedPages} Σελ. (${filterTargetFromUrl ? "Στόχος " + filterTargetFromUrl : "Όλα"})`,
           sourceUrl: targetUrl,
           system: activeSys,
-          range: { start: startP, end: endP },
+          range: { start: startP, end: startP + totalProcessedPages - 1 },
           targetFilter: filterTargetFromUrl,
           itemCount: sessionItems.length,
           items: sessionItems,
@@ -1083,25 +1232,25 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
         persistSavedDbSessions([newSession, ...savedDbSessions.filter((s) => s.title !== newSession.title)].slice(0, 30));
       }
 
-      setLastCrawledRange({ start: startP, end: endP });
+      setLastCrawledRange({ start: startP, end: startP + Math.max(0, totalProcessedPages - 1) });
       setPagesFetchedCount(totalProcessedPages);
 
       const engineStr = usedEnginesSet.size > 0 ? ` (Μηχανή: ${Array.from(usedEnginesSet).join(", ")})` : "";
 
       setCrawlerProgress({
         currentStart: startP,
-        currentEnd: endP,
+        currentEnd: startP + Math.max(0, totalProcessedPages - 1),
         targetStart: startP,
-        targetEnd: endP,
+        targetEnd: startP + Math.max(0, totalProcessedPages - 1),
         percent: 100,
         statusText: abortCrawlerRef.current
-          ? `Η σάρωση διεκόπη. Συγκεντρώθηκαν ${wordFreqMap.size} ισόψηφα στοιχεία από ${totalProcessedPages} σελίδες.${engineStr}`
-          : `Ολοκληρώθηκε επιτυχώς η σάρωση των σελίδων ${startP} έως ${endP}! Συνολικά ευρήματα: ${wordFreqMap.size}.${engineStr}`,
+          ? `Η σάρωση διεκόπη. Συγκεντρώθηκαν ${wordFreqMap.size} ισόψηφες λέξεις/φράσεις από ${totalProcessedPages} σελίδες.${engineStr}`
+          : `Ολοκληρώθηκε! Σαρώθηκαν ${totalProcessedPages} σελίδες της ιστοσελίδας και βρέθηκαν ${wordFreqMap.size} μοναδικές λέξεις/φράσεις.${engineStr}`,
         totalFound: wordFreqMap.size,
       });
     } catch (err: any) {
       console.error("Crawler range error:", err);
-      setUrlFetchError("Παρουσιάστηκε σφάλμα κατά τη σάρωση του εύρους σελίδων.");
+      setUrlFetchError("Παρουσιάστηκε σφάλμα κατά τη σάρωση των σελίδων της ιστοσελίδας.");
     } finally {
       setIsRangeCrawling(false);
       setIsFetchingUrl(false);
@@ -1531,9 +1680,15 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                         setTargetUrl(val);
                         if (/gematrix\.org/i.test(val)) {
                           setUrlGematriaSystem(NumberingSystem.ENGLISH_BASE6);
+                          const wm = val.match(/[?&](?:word|query)=(\d+)/i);
+                          if (wm) setFilterTargetFromUrl(wm[1]);
+                        } else if (/arithmosofia\.com/i.test(val)) {
+                          setUrlGematriaSystem(NumberingSystem.IONIAN);
+                          const vm = val.match(/[?&]value=(\d+)/i);
+                          if (vm) setFilterTargetFromUrl(vm[1]);
                         }
                       }}
-                      placeholder="π.χ. https://example.com/ ή εισάγετε οποιαδήποτε ιστοσελίδα..."
+                      placeholder="π.χ. https://www.arithmosofia.com/ResultsByValue.aspx?value=666"
                       className="w-full pl-12 pr-4 py-3.5 rounded-xl bg-[#120f0c] border border-[#c89b3c]/40 text-[#f5ebd7] text-sm font-sans placeholder-[#5a4e40] focus:border-[#c89b3c] focus:ring-1 focus:ring-[#c89b3c] outline-none transition-all"
                     />
                     <Globe className="w-5 h-5 text-[#c89b3c] absolute left-4 top-1/2 -translate-y-1/2" />
@@ -1544,14 +1699,14 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                     onClick={handleTestUrlConnection}
                     disabled={urlTestStatus?.testing}
                     className="px-3.5 py-3.5 rounded-xl bg-[#1f1a14] border border-[#c89b3c]/40 hover:bg-[#c89b3c]/20 text-[#e6c670] text-xs font-serif font-bold transition-all flex items-center gap-1.5 shrink-0"
-                    title="Έλεγχος συμβατότητας & σύνδεσης με το URL για Android APK / Web"
+                    title="Έλεγχος συμβατότητας & σύνδεσης με το URL"
                   >
                     {urlTestStatus?.testing ? (
                       <RefreshCw className="w-4 h-4 text-[#c89b3c] animate-spin" />
                     ) : (
                       <Zap className="w-4 h-4 text-[#c89b3c]" />
                     )}
-                    <span className="hidden sm:inline">Έλεγχος APK</span>
+                    <span className="hidden sm:inline">Έλεγχος Σύνδεσης</span>
                   </button>
 
                   <button
@@ -1562,6 +1717,35 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                   >
                     <ExternalLink className="w-4 h-4" />
                   </button>
+                </div>
+
+                {/* Quick Preset URLs */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[11px] font-serif text-[#8c7e6c] mr-1">Έτοιμες Πηγές:</span>
+                  {PRESET_URLS.map((preset, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        setTargetUrl(preset.url);
+                        if (/arithmosofia\.com/i.test(preset.url)) {
+                          setUrlGematriaSystem(NumberingSystem.IONIAN);
+                          const vm = preset.url.match(/[?&]value=(\d+)/i);
+                          if (vm) setFilterTargetFromUrl(vm[1]);
+                        } else if (/gematrix\.org/i.test(preset.url)) {
+                          setUrlGematriaSystem(NumberingSystem.ENGLISH_BASE6);
+                        }
+                      }}
+                      title={preset.desc}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-serif transition-colors cursor-pointer border ${
+                        targetUrl === preset.url
+                          ? "bg-[#c89b3c]/25 border-[#c89b3c] text-[#e6c670] font-semibold"
+                          : "bg-[#18130e] border-[#c89b3c]/25 text-[#a89984] hover:text-[#e6c670] hover:bg-[#251d16]"
+                      }`}
+                    >
+                      {preset.name}
+                    </button>
+                  ))}
                 </div>
 
                 {/* URL Connection Test Diagnosis Banner */}
@@ -1718,25 +1902,39 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                 </div>
               </div>
 
-              {/* Dynamic Range Configuration Card */}
+              {/* Dynamic Range & Site-Wide Crawl Configuration Card */}
               <div className="p-4 rounded-xl bg-[#120f0c] border border-[#c89b3c]/35 space-y-4">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <span className="text-xs font-serif font-bold text-[#e6c670] flex items-center gap-1.5">
                     <SlidersHorizontal className="w-4 h-4 text-[#c89b3c]" />
-                    Ρύθμιση Εύρους Σελίδων (Custom Page Range):
+                    Ρύθμιση Σάρωσης Ιστοσελίδας & Εύρους Σελίδων:
                   </span>
-                  <div className="text-xs text-[#a89984] font-serif">
-                    Σύνολο σελίδων προς σάρωση:{" "}
-                    <strong className="text-[#e6c670] font-mono">
-                      {Math.max(1, crawlEndPage - crawlStartPage + 1)}
-                    </strong>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { id: "auto", label: "Όλες οι Σελίδες (Αυτόματα)" },
+                      { id: "pagination", label: "Εύρος Σελίδων (Start-End)" },
+                      { id: "single", label: "Μόνο αυτή η Σελίδα" },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSiteCrawlMode(m.id as "auto" | "pagination" | "single")}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-serif transition-colors cursor-pointer border ${
+                          siteCrawlMode === m.id
+                            ? "bg-[#c89b3c]/25 border-[#c89b3c] text-[#e6c670] font-semibold"
+                            : "bg-[#18130e] border-[#c89b3c]/20 text-[#a89984] hover:text-[#e6c670]"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-xs font-serif text-[#a89984] mb-1">
-                      Αριθμός-Στόχος (Target):
+                      Ζητούμενος Λεξάριθμος (Target):
                     </label>
                     <input
                       type="number"
@@ -1747,31 +1945,64 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-serif text-[#e6c670] mb-1 font-semibold">
-                      Από Σελίδα (Start Page):
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={crawlStartPage}
-                      onChange={(e) => setCrawlStartPage(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full px-3 py-2.5 rounded-lg bg-[#1a1612] border border-[#c89b3c]/50 text-[#f5ebd7] text-sm font-serif font-bold outline-none focus:border-[#c89b3c]"
-                    />
-                  </div>
+                  {siteCrawlMode === "auto" ? (
+                    <>
+                      <div>
+                        <label className="block text-xs font-serif text-[#e6c670] mb-1 font-semibold">
+                          Μέγιστες Σελίδες Ιστοσελίδας:
+                        </label>
+                        <select
+                          value={maxSitePages}
+                          onChange={(e) => setMaxSitePages(parseInt(e.target.value, 10))}
+                          className="w-full px-3 py-2.5 rounded-lg bg-[#1a1612] border border-[#c89b3c]/50 text-[#f5ebd7] text-sm font-serif font-bold outline-none"
+                        >
+                          <option value={10}>Έως 10 σελίδες</option>
+                          <option value={25}>Έως 25 σελίδες</option>
+                          <option value={50}>Έως 50 σελίδες (Προτεινόμενο)</option>
+                          <option value={100}>Έως 100 σελίδες</option>
+                          <option value={250}>Έως 250 σελίδες (Βαθιά σάρωση)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-serif text-[#a89984] mb-1">
+                          Τύπος Ανίχνευσης:
+                        </label>
+                        <div className="px-3 py-2.5 rounded-lg bg-[#18130e] border border-[#c89b3c]/25 text-xs font-serif text-[#d4c5b0]">
+                          Εσωτερικοί σύνδεσμοι + Αυτόματη σελιδοποίηση
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-xs font-serif text-[#e6c670] mb-1 font-semibold">
+                          Από Σελίδα (Start Page):
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          disabled={siteCrawlMode === "single"}
+                          value={crawlStartPage}
+                          onChange={(e) => setCrawlStartPage(Math.max(1, parseInt(e.target.value) || 1))}
+                          className="w-full px-3 py-2.5 rounded-lg bg-[#1a1612] border border-[#c89b3c]/50 text-[#f5ebd7] text-sm font-serif font-bold outline-none focus:border-[#c89b3c] disabled:opacity-40"
+                        />
+                      </div>
 
-                  <div>
-                    <label className="block text-xs font-serif text-[#e6c670] mb-1 font-semibold">
-                      Έως Σελίδα (End Page):
-                    </label>
-                    <input
-                      type="number"
-                      min={crawlStartPage}
-                      value={crawlEndPage}
-                      onChange={(e) => setCrawlEndPage(Math.max(crawlStartPage, parseInt(e.target.value) || crawlStartPage))}
-                      className="w-full px-3 py-2.5 rounded-lg bg-[#1a1612] border border-[#c89b3c]/50 text-[#f5ebd7] text-sm font-serif font-bold outline-none focus:border-[#c89b3c]"
-                    />
-                  </div>
+                      <div>
+                        <label className="block text-xs font-serif text-[#e6c670] mb-1 font-semibold">
+                          Έως Σελίδα (End Page):
+                        </label>
+                        <input
+                          type="number"
+                          min={crawlStartPage}
+                          disabled={siteCrawlMode === "single"}
+                          value={crawlEndPage}
+                          onChange={(e) => setCrawlEndPage(Math.max(crawlStartPage, parseInt(e.target.value) || crawlStartPage))}
+                          className="w-full px-3 py-2.5 rounded-lg bg-[#1a1612] border border-[#c89b3c]/50 text-[#f5ebd7] text-sm font-serif font-bold outline-none focus:border-[#c89b3c] disabled:opacity-40"
+                        />
+                      </div>
+                    </>
+                  )}
 
                   <div>
                     <label className="block text-xs font-serif text-[#a89984] mb-1">
@@ -1792,38 +2023,39 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                 </div>
 
                 {/* Range Presets */}
-                <div className="space-y-1.5 pt-1">
-                  <div className="text-[11px] font-serif text-[#a89984]">
-                    Γρήγορα Έτοιμα Εύρη (Presets):
+                {siteCrawlMode === "pagination" && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[11px] font-serif text-[#a89984]">
+                      Γρήγορα Έτοιμα Εύρη (Presets):
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: "Σελίδες 1 - 10", start: 1, end: 10 },
+                        { label: "Σελίδες 10 - 20", start: 10, end: 20 },
+                        { label: "Σελίδες 20 - 50", start: 20, end: 50 },
+                        { label: "Σελίδες 50 - 100", start: 50, end: 100 },
+                        { label: "Σελίδες 100 - 300", start: 100, end: 300 },
+                        { label: "Όλες (1 - " + (urlDetectedPages || 666) + ")", start: 1, end: urlDetectedPages || 666 },
+                      ].map((preset, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setCrawlStartPage(preset.start);
+                            setCrawlEndPage(preset.end);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-serif transition-colors cursor-pointer border ${
+                            crawlStartPage === preset.start && crawlEndPage === preset.end
+                              ? "bg-[#c89b3c]/25 border-[#c89b3c] text-[#e6c670] font-semibold"
+                              : "bg-[#18130e] border-[#c89b3c]/20 text-[#a89984] hover:text-[#e6c670] hover:bg-[#251d16]"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      { label: "Σελίδες 1 - 10", start: 1, end: 10 },
-                      { label: "Σελίδες 10 - 20", start: 10, end: 20 },
-                      { label: "Σελίδες 20 - 50", start: 20, end: 50 },
-                      { label: "Σελίδες 50 - 100", start: 50, end: 100 },
-                      { label: "Σελίδες 100 - 300", start: 100, end: 300 },
-                      { label: "Σελίδες 10 - 666", start: 10, end: 666 },
-                      { label: "Όλες (1 - 666)", start: 1, end: urlDetectedPages || 666 },
-                    ].map((preset, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setCrawlStartPage(preset.start);
-                          setCrawlEndPage(preset.end);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-serif transition-colors cursor-pointer border ${
-                          crawlStartPage === preset.start && crawlEndPage === preset.end
-                            ? "bg-[#c89b3c]/25 border-[#c89b3c] text-[#e6c670] font-semibold"
-                            : "bg-[#18130e] border-[#c89b3c]/20 text-[#a89984] hover:text-[#e6c670] hover:bg-[#251d16]"
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                )}
 
                 {/* Append Toggle & Quality Filter Switch */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[#c89b3c]/15">
@@ -1874,7 +2106,11 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                   >
                     <Play className="w-5 h-5 fill-black" />
                     <span>
-                      Έναρξη Σάρωσης Εύρους (Σελίδες {crawlStartPage} έως {crawlEndPage})
+                      {siteCrawlMode === "single"
+                        ? "Σάρωση Αυτής της Σελίδας"
+                        : siteCrawlMode === "auto"
+                        ? `Σάρωση Όλων των Σελίδων της Ιστοσελίδας (έως ${maxSitePages} σελ.)`
+                        : `Έναρξη Σάρωσης Εύρους (Σελίδες ${crawlStartPage} έως ${crawlEndPage})`}
                     </span>
                   </button>
                 ) : (
@@ -2240,15 +2476,16 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                     return 0;
                   })
                   .map((m, idx) => {
-                    const topic = categorizeTerm(m.text, m.translation || undefined);
+                    const topic = categorizeTerm(m.text, m.translation || m.meaning || undefined);
+                    const safeHref = m.sourceUrl && /^https?:\/\//i.test(m.sourceUrl) ? m.sourceUrl : null;
                     return (
                     <div
                       key={idx}
                       className="p-4 rounded-xl bg-[#1a1612] border border-[#c89b3c]/20 hover:border-[#c89b3c]/50 transition-all flex items-start justify-between gap-3 shadow-md"
                     >
-                      <div className="space-y-1">
+                      <div className="space-y-1 min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <div className="font-serif font-bold text-sm text-[#f5ebd7] tracking-wide">
+                          <div className="font-serif font-bold text-sm text-[#f5ebd7] tracking-wide break-words">
                             {m.text}
                           </div>
                           <span className={`text-[10px] px-1.5 py-0.5 rounded border ${topic.badgeBg} ${topic.badgeBorder} ${topic.badgeText} flex items-center gap-0.5`}>
@@ -2256,14 +2493,33 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                             <span>{topic.name}</span>
                           </span>
                         </div>
+                        {m.meaning && (
+                          <div className="text-xs font-serif text-[#d4c5b0] line-clamp-2">
+                            {m.meaning}
+                          </div>
+                        )}
                         {m.translation && (
                           <div className="text-xs font-serif text-[#e6c670] flex items-center gap-1">
                             <Languages className="w-3.5 h-3.5 text-[#c89b3c] flex-shrink-0" />
                             <span className="italic">({m.translation})</span>
                           </div>
                         )}
-                        <div className="text-xs text-[#a89984]">
-                          Αξία: <span className="text-[#e6c670] font-bold font-mono">{m.value}</span> • {m.count}x εμφάνιση
+                        <div className="text-xs text-[#a89984] flex items-center gap-2 flex-wrap">
+                          <span>
+                            Αξία: <span className="text-[#e6c670] font-bold font-mono">{m.value}</span> • {m.count}x εμφάνιση
+                          </span>
+                          {safeHref && (
+                            <a
+                              href={safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[10px] text-[#c89b3c] hover:underline inline-flex items-center gap-0.5 truncate max-w-[180px]"
+                              title={safeHref}
+                            >
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                              <span className="truncate">{safeHref.replace(/^https?:\/\/(www\.)?/i, "")}</span>
+                            </a>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 flex-shrink-0">
@@ -2279,9 +2535,11 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                               isPhrase: m.text.includes(" "),
                               wordCount: m.text.split(/\s+/).length,
                               category: topic.name,
-                              notes: m.translation
-                                ? `Μετάφραση: ${m.translation} | Αντλήθηκε από ${targetUrl} (Σελ. ${crawlStartPage}-${crawlEndPage})`
-                                : `Αντλήθηκε από ${targetUrl} (Σελ. ${crawlStartPage}-${crawlEndPage})`,
+                              notes: m.meaning
+                                ? `${m.meaning} | Πηγή: ${m.sourceUrl || targetUrl}`
+                                : m.translation
+                                ? `Μετάφραση: ${m.translation} | Πηγή: ${m.sourceUrl || targetUrl}`
+                                : `Αντλήθηκε από ${m.sourceUrl || targetUrl}`,
                             });
                           }}
                           className="p-2 rounded-lg bg-[#120f0c] hover:bg-[#c89b3c]/20 border border-[#c89b3c]/30 text-[#e6c670] transition-colors cursor-pointer"

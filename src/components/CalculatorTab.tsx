@@ -128,10 +128,6 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
     }
   };
 
-  const handleQuickPreset = (term: string) => {
-    setInputExpression(term);
-  };
-
   const getSystemName = (sys: NumberingSystem): string => {
     switch (sys) {
       case NumberingSystem.IONIAN:
@@ -163,71 +159,6 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
         return "5. Base 6 (×6)";
       default:
         return "Ισοψηφία";
-    }
-  };
-
-  // Presets per system
-  const getPresets = () => {
-    switch (selectedSystem) {
-      case NumberingSystem.ENGLISH_BASE6:
-        return [
-          { label: "SAVED IN JESUS", val: "888" },
-          { label: "RIGHTEOUS GOD", val: "888" },
-          { label: "GOD'S ANOINTING", val: "888" },
-          { label: "JESUS CROSS", val: "888" },
-          { label: "JESUS GOSPEL", val: "888" },
-          { label: "MORNING STAR", val: "888" },
-          { label: "ONE TWO THREE", val: "888" },
-          { label: "A MESSAGE FROM GOD", val: "888" },
-          { label: "YOUR REAL NAME", val: "888" },
-          { label: "NUCLEAR WEAPON", val: "888" },
-          { label: "WE ARE NOT ALONE", val: "888" },
-          { label: "ESSENTIAL INFO", val: "888" },
-          { label: "SACRED GEOMETRY", val: "888" },
-          { label: "THE GOD OF LIGHT", val: "888" },
-          { label: "COSMIC LAW OF GOD", val: "888" },
-          { label: "COMPUTER", val: "666" },
-          { label: "CORONA VIRUS", val: "666" },
-          { label: "JESUS", val: "444" },
-        ];
-      case NumberingSystem.ENGLISH_SIMPLE:
-        return [
-          { label: "SAVED IN JESUS", val: "148" },
-          { label: "RIGHTEOUS GOD", val: "148" },
-          { label: "SACRED GEOMETRY", val: "148" },
-          { label: "JESUS", val: "74" },
-          { label: "GOD", val: "26" },
-          { label: "TRUTH", val: "89" },
-        ];
-      case NumberingSystem.GREEK_MULT6:
-        return [
-          { label: "ΙΗΣΟΥΣ", val: "522" },
-          { label: "ΧΡΙΣΤΟΣ", val: "654" },
-          { label: "ΛΟΓΟΣ", val: "348" },
-          { label: "ΣΟΦΙΑ", val: "336" },
-          { label: "ΑΓΑΠΗ", val: "228" },
-        ];
-      case NumberingSystem.GREEK_SIMPLE:
-        return [
-          { label: "ΙΗΣΟΥΣ", val: "87" },
-          { label: "ΧΡΙΣΤΟΣ", val: "109" },
-          { label: "ΛΟΓΟΣ", val: "58" },
-          { label: "ΣΟΦΙΑ", val: "56" },
-          { label: "ΑΓΑΠΗ", val: "38" },
-        ];
-      case NumberingSystem.IONIAN:
-      default:
-        return [
-          { label: "ΙΩΑΝΝΗΣ - ΑΜΑΡΤΙΑ", val: "666" },
-          { label: "ΙΑΝΕΥΣ", val: "666" },
-          { label: "ΤΕΛΙΑΝΟΣ", val: "666" },
-          { label: "ΙΩΑΝΝΗΣ", val: "1119" },
-          { label: "ΑΓΙΑ ΘΕΟΦΑΝΕΙΑ", val: "666" },
-          { label: "ΛΑΥΡΕΙΟΝ", val: "666" },
-          { label: "ΙΗΣΟΥΣ", val: "888" },
-          { label: "ΧΡΙΣΤΟΣ", val: "1480" },
-          { label: "ΙΗΣΟΥΣ ΧΡΙΣΤΟΣ", val: "2368" },
-        ];
     }
   };
 
@@ -478,20 +409,6 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
           )}
         </div>
 
-        {/* Quick Preset Chips */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-[#8c7e6c] font-serif">Προτάσεις ({selectedSystem}):</span>
-          {getPresets().map((item) => (
-            <button
-              key={item.label}
-              onClick={() => handleQuickPreset(item.label)}
-              className="px-2.5 py-1 rounded-lg bg-[#231d17] hover:bg-[#2e261e] border border-[#362b1f] hover:border-[#c89b3c]/50 text-xs font-serif text-[#d6c7b2] transition-all"
-            >
-              {item.label} <span className="text-[10px] text-[#9c8973] font-mono">({item.val})</span>
-            </button>
-          ))}
-        </div>
-
         {/* Hero Result Section */}
         {result.finalValue > 0 ? (
           <div
@@ -666,13 +583,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
               </div>
             )}
           </div>
-        ) : (
-          <div className="p-8 rounded-xl bg-[#12100d] border border-[#2d2419] text-center text-[#7a6e5e] font-serif">
-            {isEnglishSystem
-              ? "Εισάγετε λατινικούς/αγγλικούς χαρακτήρες για να υπολογιστεί η ισοψηφία."
-              : "Εισάγετε ελληνικούς χαρακτήρες για να υπολογιστεί ο λεξάριθμος."}
-          </div>
-        )}
+        ) : null}
 
         {/* Dedicated Sentence Analysis in Series (Όταν γράφεις μια πρόταση να είναι σε σειρά) */}
         {result.wordBreakdowns.length > 1 && (

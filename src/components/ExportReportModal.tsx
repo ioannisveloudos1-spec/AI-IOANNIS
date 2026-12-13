@@ -171,6 +171,7 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
     return {
       cacheBust: true,
       pixelRatio: 2,
+      fontEmbedCSS: "", // Prevents "Failed to read cssRules from CSSStyleSheet" on external font links
       width: captureWidth,
       height: captureHeight,
       style: {

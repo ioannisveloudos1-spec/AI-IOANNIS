@@ -433,6 +433,7 @@ export const ArchivePdfExportModal: React.FC<ArchivePdfExportModalProps> = ({
           cacheBust: true,
           pixelRatio: 2.2,
           quality: 1,
+          fontEmbedCSS: "",
         });
 
         if (i > 0) {

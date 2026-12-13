@@ -43,7 +43,8 @@ import {
 } from "./utils/theme";
 import { numberToGreekNumeral } from "./utils/isopsephy";
 import { formatEnglishItemWithGreekTranslation } from "./utils/translation";
-import { Calculator, Search, Calendar, Box, BookMarked, Sparkles } from "lucide-react";
+import { Calculator, Search, Calendar, Box, BookMarked, Sparkles, Volume2, Pause, Play, Music } from "lucide-react";
+import { globalAppAudio } from "./utils/globalAppAudio";
 
 const LOCAL_STORAGE_KEY = "greek_isopsephy_saved_archive_v3_canonical";
 const API_KEY_STORAGE_KEY = "GEMINI_USER_API_KEY";
@@ -221,6 +222,19 @@ export default function App() {
   // Theme state (5 themes: Classic, Parchment, Solar, Ethereal, Cyber-Tech)
   const [theme, setTheme] = useState<AppTheme>(getInitialTheme);
   const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
+
+  // Global Audio state for bottom nav & persistent UI
+  const [isAudioPlaying, setIsAudioPlaying] = useState<boolean>(globalAppAudio.isPlaying());
+  const [hasGlobalAudio, setHasGlobalAudio] = useState<boolean>(globalAppAudio.hasAudio());
+
+  useEffect(() => {
+    globalAppAudio.initAudioCheck().then((has) => setHasGlobalAudio(has));
+    const unsubscribe = globalAppAudio.subscribe(() => {
+      setIsAudioPlaying(globalAppAudio.isPlaying());
+      setHasGlobalAudio(globalAppAudio.hasAudio());
+    });
+    return () => unsubscribe();
+  }, []);
 
   // Apply chosen font on mount and change
   useEffect(() => {
@@ -716,7 +730,7 @@ export default function App() {
         />
       )}
 
-      {/* Mobile Quick Bottom Navigation Bar (Direct Access to Key Views) */}
+      {/* Mobile Quick Bottom Navigation Bar (Direct Access to Key Views + Audio) */}
       <nav
         id="mobile-bottom-nav"
         className={`md:hidden fixed bottom-0 left-0 right-0 z-40 backdrop-blur-md border-t px-1 py-1 grid grid-cols-6 w-full shadow-2xl pb-[max(0.375rem,env(safe-area-inset-bottom))] transition-colors ${
@@ -735,7 +749,6 @@ export default function App() {
           { id: "calculator" as TabType, label: "Υπολογισμός", icon: Calculator },
           { id: "search" as TabType, label: "Αναζήτηση", icon: Search },
           { id: "calendar" as TabType, label: "Ημερολόγιο", icon: Calendar },
-          { id: "cube-apollo" as TabType, label: "Κύβος 1331", icon: Box },
           { id: "archive" as TabType, label: "Θησαυρός", icon: BookMarked, badge: savedItems.length },
         ].map((item) => {
           const Icon = item.icon;
@@ -810,18 +823,64 @@ export default function App() {
                 )}
               </div>
               <span className="text-[8px] xs:text-[9px] font-serif mt-0.5 tracking-tighter text-center w-full truncate block leading-tight">
-                {item.label === "Κύβος 1331" ? (
-                  <>
-                    <span className="xs:hidden">Κύβος</span>
-                    <span className="hidden xs:inline">Κύβος 1331</span>
-                  </>
-                ) : (
-                  item.label
-                )}
+                {item.label}
               </span>
             </button>
           );
         })}
+
+        {/* Global Audio Play/Pause Button on Mobile Navigation Bar */}
+        <button
+          onClick={() => {
+            if (hasGlobalAudio) {
+              globalAppAudio.togglePlayPause();
+            } else {
+              setShowPortalGate(true);
+            }
+          }}
+          className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all cursor-pointer touch-manipulation min-h-[44px] w-full min-w-0 overflow-hidden relative ${
+            isAudioPlaying
+              ? theme === "parchment" || theme === "ancient-calligraphy"
+                ? "bg-[#783d07] text-white font-bold shadow-sm"
+                : theme === "solar"
+                ? "bg-[#b45309] text-white font-bold shadow-sm"
+                : theme === "ethereal"
+                ? "bg-[#38bdf8] text-[#040816] font-bold shadow-sm"
+                : theme === "cyber-tech"
+                ? "bg-[#10b981] text-[#022c22] font-bold shadow-sm"
+                : "bg-amber-500 text-black font-bold shadow-sm ring-1 ring-amber-400"
+              : theme === "parchment" || theme === "ancient-calligraphy" || theme === "solar"
+              ? "text-[#8c5307] hover:bg-amber-100/60"
+              : theme === "ethereal"
+              ? "text-[#38bdf8] hover:bg-[#0c1427]/60"
+              : theme === "cyber-tech"
+              ? "text-[#10b981] hover:bg-[#0c1524]/60"
+              : "text-[#ffd700] hover:bg-[#241c14]/70"
+          }`}
+          title={
+            hasGlobalAudio
+              ? isAudioPlaying
+                ? "Παύση Ήχου MP3"
+                : "Αναπαραγωγή Ήχου MP3"
+              : "Φόρτωση αρχείου MP3"
+          }
+        >
+          <div className="relative flex items-center justify-center">
+            {isAudioPlaying ? (
+              <Pause className="w-4.5 h-4.5 sm:w-5 sm:h-5 shrink-0 animate-pulse" />
+            ) : (
+              <Music className="w-4.5 h-4.5 sm:w-5 sm:h-5 shrink-0" />
+            )}
+            {isAudioPlaying && (
+              <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-black animate-ping" />
+            )}
+          </div>
+          <span className="text-[8px] xs:text-[9px] font-serif mt-0.5 font-bold tracking-tighter text-center w-full truncate block leading-tight">
+            {isAudioPlaying ? "Παύση" : "Ήχος"}
+          </span>
+        </button>
+
+        {/* AI Assistant Quick Modal Trigger */}
         <button
           onClick={() => handleOpenAiModal("ΙΗΣΟΥΣ ΧΡΙΣΤΟΣ", 2368, ["ΙΗΣΟΥΣ", "ΧΡΙΣΤΟΣ"])}
           className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all cursor-pointer touch-manipulation min-h-[44px] w-full min-w-0 overflow-hidden ${

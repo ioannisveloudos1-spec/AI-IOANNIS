@@ -10,20 +10,9 @@
   font-family: var(--ancient-greek-font), 'GFS Didot', 'Cinzel', 'Cardo', serif !important;
 }
 
-/* Global Font Mode: Universal application across all tabs & controls */
-body.font-mode-global,
-body.font-mode-global button,
-body.font-mode-global input,
-body.font-mode-global h1,
-body.font-mode-global h2,
-body.font-mode-global h3,
-body.font-mode-global h4,
-body.font-mode-global h5,
-body.font-mode-global h6,
-body.font-mode-global p,
-body.font-mode-global span,
-body.font-mode-global label {
-  font-family: var(--ancient-greek-font), 'GFS Didot', 'Cardo', serif !important;
+/* Global Font Mode: Universal application across all tabs & controls (excluding individual font picker sample previews) */
+body.font-mode-global *:not(.font-sample-preview) {
+  font-family: var(--ancient-greek-font), 'GFS Didot', 'Cardo', serif;
 }
 
 /* Prevent unwanted word wrapping / line hyphenation breaks across Greek text */
@@ -112,21 +101,19 @@ body.theme-ancient-calligraphy,
 }
 
 /* Force GFS Didot for all typography in Ancient Calligraphy theme */
-.theme-ancient-calligraphy,
-.theme-ancient-calligraphy *,
+.theme-ancient-calligraphy *:not(#greek-font-selector-modal *),
 .theme-ancient-calligraphy input,
 .theme-ancient-calligraphy textarea,
 .theme-ancient-calligraphy select,
-.theme-ancient-calligraphy button,
-.theme-ancient-calligraphy span,
-.theme-ancient-calligraphy p,
+.theme-ancient-calligraphy button:not(#greek-font-selector-modal button),
+.theme-ancient-calligraphy span:not(#greek-font-selector-modal span),
+.theme-ancient-calligraphy p:not(#greek-font-selector-modal p),
 .theme-ancient-calligraphy h1,
 .theme-ancient-calligraphy h2,
 .theme-ancient-calligraphy h3,
 .theme-ancient-calligraphy h4,
 .theme-ancient-calligraphy h5,
-.theme-ancient-calligraphy h6,
-.theme-ancient-calligraphy div {
+.theme-ancient-calligraphy h6 {
   font-family: 'GFS Didot', serif !important;
 }
 
@@ -1184,6 +1171,11 @@ body {
 .avoid-break-inside {
   page-break-inside: avoid;
   break-inside: avoid;
+}
+
+/* Greek Font Selector Modal: protect font samples and cards from being overridden by themes or global font mode */
+#greek-font-selector-modal .font-sample-preview {
+  font-family: inherit !important;
 }
 
 
