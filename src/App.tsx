@@ -24,8 +24,6 @@ import { GuideTab } from "./components/GuideTab";
 import { EuropeTab } from "./components/EuropeTab";
 import { AcousticSynthesizerTab } from "./components/AcousticSynthesizerTab";
 import { AllTabsPortalTab } from "./components/AllTabsPortalTab";
-import { AiAnalysisModal } from "./components/AiAnalysisModal";
-import { ApiKeyModal } from "./components/ApiKeyModal";
 import { ExportReportModal } from "./components/ExportReportModal";
 import { PortalGateIntro } from "./components/PortalGateIntro";
 import { GreekFontSelectorModal } from "./components/GreekFontSelectorModal";
@@ -43,11 +41,10 @@ import {
 } from "./utils/theme";
 import { numberToGreekNumeral } from "./utils/isopsephy";
 import { formatEnglishItemWithGreekTranslation } from "./utils/translation";
-import { Calculator, Search, Calendar, Box, BookMarked, Sparkles, Volume2, Pause, Play, Music } from "lucide-react";
+import { Calculator, Search, Calendar, Box, BookMarked, Volume2, Pause, Play, Music } from "lucide-react";
 import { globalAppAudio } from "./utils/globalAppAudio";
 
 const LOCAL_STORAGE_KEY = "greek_isopsephy_saved_archive_v3_canonical";
-const API_KEY_STORAGE_KEY = "GEMINI_USER_API_KEY";
 
 const INITIAL_SEEDED_ITEMS: SavedIsopsephyItem[] = [
   {
@@ -172,14 +169,6 @@ const INITIAL_SEEDED_ITEMS: SavedIsopsephyItem[] = [
 export default function App() {
   const [currentTab, setCurrentTab] = useState<TabType>("calculator");
   const [currentTextForStats, setCurrentTextForStats] = useState<string>("");
-  const [customApiKey, setCustomApiKey] = useState<string>(() => {
-    try {
-      return localStorage.getItem(API_KEY_STORAGE_KEY) || "";
-    } catch {
-      return "";
-    }
-  });
-  const [apiKeyModalOpen, setApiKeyModalOpen] = useState<boolean>(false);
 
   const [savedItems, setSavedItems] = useState<SavedIsopsephyItem[]>(() => {
     try {
@@ -202,12 +191,6 @@ export default function App() {
 
   // Toast notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // AI Modal state
-  const [aiModalOpen, setAiModalOpen] = useState<boolean>(false);
-  const [aiText, setAiText] = useState<string>("ΙΗΣΟΥΣ");
-  const [aiNumber, setAiNumber] = useState<number>(888);
-  const [aiWords, setAiWords] = useState<string[]>(["ΙΗΣΟΥΣ"]);
 
   // Export Report Modal state
   const [exportReportOpen, setExportReportOpen] = useState<boolean>(false);
@@ -308,21 +291,6 @@ export default function App() {
     }
   }, [savedItems]);
 
-  const handleSaveApiKey = (key: string) => {
-    setCustomApiKey(key);
-    try {
-      if (key) {
-        localStorage.setItem(API_KEY_STORAGE_KEY, key);
-        showToast("Το προσωπικό Gemini API Key αποθηκεύτηκε επιτυχώς!");
-      } else {
-        localStorage.removeItem(API_KEY_STORAGE_KEY);
-        showToast("Το προσωπικό κλειδί διαγράφηκε (επαναφορά στο προεπιλεγμένο).");
-      }
-    } catch (e) {
-      console.error("Failed to store API Key", e);
-    }
-  };
-
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
@@ -373,13 +341,6 @@ export default function App() {
     });
   };
 
-  const handleOpenAiModal = (text: string, number: number, words: string[]) => {
-    setAiText(text || "ΙΗΣΟΥΣ");
-    setAiNumber(number || 888);
-    setAiWords(words.length > 0 ? words : [text]);
-    setAiModalOpen(true);
-  };
-
   const handleResetToDefault = () => {
     setSavedItems(INITIAL_SEEDED_ITEMS);
     try {
@@ -410,14 +371,11 @@ export default function App() {
         currentTab={currentTab}
         onSelectTab={setCurrentTab}
         savedCount={savedItems.length}
-        hasCustomApiKey={!!customApiKey}
-        onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
         onOpenPortalGate={() => setShowPortalGate(true)}
         onOpenExportReport={() => setExportReportOpen(true)}
         onOpenFontModal={() => setFontModalOpen(true)}
         onOpenThemeModal={() => setThemeModalOpen(true)}
         currentFontName={ANCIENT_GREEK_FONTS.find((f) => f.id === currentFontId)?.name}
-        onOpenAiAssistant={() => handleOpenAiModal("ΙΗΣΟΥΣ ΧΡΙΣΤΟΣ", 2368, ["ΙΗΣΟΥΣ", "ΧΡΙΣΤΟΣ"])}
         theme={theme}
         onToggleTheme={handleToggleTheme}
       />
@@ -441,14 +399,12 @@ export default function App() {
             theme={theme}
             currentFontId={currentFontId}
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
           />
         )}
 
         {currentTab === "calculator" && (
           <CalculatorTab
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
             savedItems={savedItems}
             theme={theme}
             onToggleTheme={handleToggleTheme}
@@ -471,7 +427,6 @@ export default function App() {
         {currentTab === "search" && (
           <SearchTab
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
             savedItems={savedItems}
           />
         )}
@@ -487,13 +442,11 @@ export default function App() {
               setCurrentTab("search");
             }}
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
           />
         )}
 
         {currentTab === "solar-iota-danaos" && (
           <SolarIotaDanaosTab
-            onOpenAiModal={handleOpenAiModal}
             onSaveItem={handleSaveItem}
             onNavigateToTab={(tab) => setCurrentTab(tab)}
           />
@@ -502,7 +455,6 @@ export default function App() {
         {currentTab === "online-finder" && (
           <OnlineFinderTab
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
           />
         )}
 
@@ -527,7 +479,6 @@ export default function App() {
           <BridgesTab
             savedItems={savedItems}
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
           />
         )}
 
@@ -535,14 +486,12 @@ export default function App() {
           <AnagramsTab
             savedItems={savedItems}
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
           />
         )}
 
         {currentTab === "grammatari" && (
           <GrammatariTab
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
             onOpenFontModal={() => setFontModalOpen(true)}
             currentFontId={currentFontId}
             onSelectFont={handleSelectFont}
@@ -553,7 +502,6 @@ export default function App() {
           <IsopsephicGraphTab
             savedItems={savedItems}
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
             onNavigateToCalculator={() => setCurrentTab("calculator")}
           />
         )}
@@ -561,19 +509,15 @@ export default function App() {
         {currentTab === "veloudion" && (
           <VeloudionTab
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
           />
         )}
 
         {currentTab === "cube-apollo" && (
-          <CubeApolloTab
-            onOpenAiModal={handleOpenAiModal}
-          />
+          <CubeApolloTab />
         )}
 
         {currentTab === "solar-square" && (
           <SolarMagicSquareTab
-            onOpenAiModal={handleOpenAiModal}
             onSaveItem={handleSaveItem}
           />
         )}
@@ -582,13 +526,11 @@ export default function App() {
           <SeedOfLightTab
             onSelectTab={setCurrentTab}
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
           />
         )}
 
         {currentTab === "enotheism" && (
           <EnotheismTab
-            onOpenAiModal={handleOpenAiModal}
             onSaveItem={handleSaveItem}
           />
         )}
@@ -599,7 +541,6 @@ export default function App() {
           <StatsTab
             currentSearchText={currentTextForStats}
             savedItems={savedItems}
-            onOpenAiModal={handleOpenAiModal}
             onNavigateToCalculator={() => {
               setCurrentTab("calculator");
             }}
@@ -614,7 +555,6 @@ export default function App() {
             onResetToDefault={handleResetToDefault}
             onImportItems={handleImportItems}
             onSaveItem={handleSaveItem}
-            onOpenAiModal={handleOpenAiModal}
             currentAppTheme={theme}
             currentAppFontId={currentFontId}
           />
@@ -681,24 +621,6 @@ export default function App() {
         </div>
       </footer>
 
-      {/* AI Analysis Modal */}
-      <AiAnalysisModal
-        isOpen={aiModalOpen}
-        onClose={() => setAiModalOpen(false)}
-        text={aiText}
-        number={aiNumber}
-        words={aiWords}
-        customApiKey={customApiKey}
-      />
-
-      {/* User API Key Modal */}
-      <ApiKeyModal
-        isOpen={apiKeyModalOpen}
-        onClose={() => setApiKeyModalOpen(false)}
-        onSaveKey={handleSaveApiKey}
-        currentKey={customApiKey}
-      />
-
       {/* Export Report Research Modal */}
       <ExportReportModal
         isOpen={exportReportOpen}
@@ -733,7 +655,7 @@ export default function App() {
       {/* Mobile Quick Bottom Navigation Bar (Direct Access to Key Views + Audio) */}
       <nav
         id="mobile-bottom-nav"
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 backdrop-blur-md border-t px-1 py-1 grid grid-cols-6 w-full shadow-2xl pb-[max(0.375rem,env(safe-area-inset-bottom))] transition-colors ${
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 backdrop-blur-md border-t px-1 py-1 grid grid-cols-5 w-full shadow-2xl pb-[max(0.375rem,env(safe-area-inset-bottom))] transition-colors ${
           theme === "parchment" || theme === "ancient-calligraphy"
             ? "bg-[#f8f4ec]/98 border-[#bfa37c] text-[#4a2808] shadow-[0_-4px_20px_rgba(90,60,25,0.12)]"
             : theme === "solar"
@@ -877,45 +799,6 @@ export default function App() {
           </div>
           <span className="text-[8px] xs:text-[9px] font-serif mt-0.5 font-bold tracking-tighter text-center w-full truncate block leading-tight">
             {isAudioPlaying ? "Παύση" : "Ήχος"}
-          </span>
-        </button>
-
-        {/* AI Assistant Quick Modal Trigger */}
-        <button
-          onClick={() => handleOpenAiModal("ΙΗΣΟΥΣ ΧΡΙΣΤΟΣ", 2368, ["ΙΗΣΟΥΣ", "ΧΡΙΣΤΟΣ"])}
-          className={`flex flex-col items-center justify-center py-1 px-0.5 rounded-lg transition-all cursor-pointer touch-manipulation min-h-[44px] w-full min-w-0 overflow-hidden ${
-            theme === "parchment" || theme === "ancient-calligraphy"
-              ? "text-[#783d07] hover:bg-[#ebdcc5]/60"
-              : theme === "solar"
-              ? "text-[#b45309] hover:bg-[#faebd0]/60"
-              : theme === "ethereal"
-              ? "text-[#38bdf8] hover:bg-[#0c1427]/60"
-              : theme === "cyber-tech"
-              ? "text-[#10b981] hover:bg-[#0c1524]/60"
-              : "text-[#f5ecd8] hover:bg-[#241c14]/70"
-          }`}
-        >
-          <Sparkles
-            className={`w-4.5 h-4.5 sm:w-5 sm:h-5 shrink-0 animate-pulse ${
-              theme === "parchment" || theme === "ancient-calligraphy"
-                ? "text-[#783d07]"
-                : theme === "solar"
-                ? "text-[#b45309]"
-                : theme === "ethereal"
-                ? "text-[#38bdf8]"
-                : theme === "cyber-tech"
-                ? "text-[#10b981]"
-                : "text-[#ffd700]"
-            }`}
-          />
-          <span
-            className={`text-[8px] xs:text-[9px] font-serif mt-0.5 font-bold tracking-tighter text-center w-full truncate block leading-tight ${
-              theme === "parchment" || theme === "ancient-calligraphy" || theme === "solar"
-                ? "text-[#8c5307]"
-                : "text-[#e6c670]"
-            }`}
-          >
-            AI
           </span>
         </button>
       </nav>

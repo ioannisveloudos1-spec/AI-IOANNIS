@@ -42,7 +42,7 @@ import {
 
 interface CalculatorTabProps {
   onSaveItem: (item: Omit<SavedIsopsephyItem, "id" | "createdAt">) => void;
-  onOpenAiModal: (text: string, number: number, words: string[]) => void;
+  onOpenAiModal?: (text: string, number: number, words: string[]) => void;
   savedItems: SavedIsopsephyItem[];
   theme?: string;
   onToggleTheme?: () => void;
@@ -554,20 +554,22 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                     )}
                   </button>
 
-                  <button
-                    onClick={() =>
-                      onOpenAiModal(
-                        inputExpression.trim(),
-                        result.finalValue,
-                        result.wordBreakdowns.map((w) => w.rawWord)
-                      )
-                    }
-                    id="btn-ai-analyze-calculator"
-                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#282116] hover:bg-[#382d1c] border border-[#c89b3c]/40 text-xs text-[#e6c670] font-medium transition-colors cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>AI Ερμηνεία</span>
-                  </button>
+                  {onOpenAiModal && (
+                    <button
+                      onClick={() =>
+                        onOpenAiModal(
+                          inputExpression.trim(),
+                          result.finalValue,
+                          result.wordBreakdowns.map((w) => w.rawWord)
+                        )
+                      }
+                      id="btn-ai-analyze-calculator"
+                      className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#282116] hover:bg-[#382d1c] border border-[#c89b3c]/40 text-xs text-[#e6c670] font-medium transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>AI Ερμηνεία</span>
+                    </button>
+                  )}
                 </div>
               </div>
 

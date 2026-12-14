@@ -9,7 +9,6 @@ import {
   BookMarked,
   BookOpen,
   Sparkles,
-  Key,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -49,15 +48,12 @@ interface HeaderProps {
   currentTab: TabType;
   onSelectTab: (tab: TabType) => void;
   savedCount: number;
-  onOpenAiAssistant: () => void;
-  onOpenApiKeyModal: () => void;
   onOpenPortalGate?: () => void;
   onOpenExportReport?: () => void;
   onOpenFontModal?: () => void;
   onOpenThemeModal?: () => void;
   onOpenInstallModal?: () => void;
   currentFontName?: string;
-  hasCustomApiKey?: boolean;
   theme?: AppTheme;
   onToggleTheme?: () => void;
 }
@@ -66,15 +62,12 @@ export const Header: React.FC<HeaderProps> = ({
   currentTab,
   onSelectTab,
   savedCount,
-  onOpenAiAssistant,
-  onOpenApiKeyModal,
   onOpenPortalGate,
   onOpenExportReport,
   onOpenFontModal,
   onOpenThemeModal,
   onOpenInstallModal,
   currentFontName,
-  hasCustomApiKey = false,
   theme = "dark-ancient",
   onToggleTheme,
 }) => {
@@ -255,7 +248,7 @@ export const Header: React.FC<HeaderProps> = ({
     ? isLight ? "bg-white/30 border-white/40 text-white" : "bg-black/30 border-black/40 text-current"
     : isLight ? "bg-[#783d07] border-[#b8752a] text-white" : isEthereal ? "bg-[#1e293b] border-[#38bdf8]/40 text-[#38bdf8]" : isCyberTech ? "bg-[#064e3b] border-[#10b981]/40 text-[#34d399]" : "bg-amber-950/80 border-amber-500/50 text-[#ffd700]";
 
-  // Secondary Header Tools Buttons (Theme, Font, Report, Portal, Shortcut, Key)
+  // Secondary Header Tools Buttons (Theme, Font, Report, Portal, Shortcut)
   const secondaryBtnClass = isParchment
     ? "bg-[#ebdcc5] hover:bg-[#dfcdb4] border-[#bfa37c] hover:border-[#783d07] text-[#2b1704] hover:text-[#000000] text-xs font-serif shadow-xs cursor-pointer h-8 sm:h-9 transition-all"
     : isSolar
@@ -273,33 +266,6 @@ export const Header: React.FC<HeaderProps> = ({
     : isCyberTech
     ? "text-[#10b981]"
     : "text-[#e6c670]";
-
-  // AI Assistant Button ("Τ.Ν. ΙΩΑΝΝΗΣ")
-  const aiBtnClass = isParchment
-    ? "bg-gradient-to-r from-[#783d07] via-[#9a520e] to-[#783d07] hover:from-[#8c4709] hover:to-[#ab5b10] border border-[#b8752a] text-[#ffffff] shadow-md shadow-[#783d07]/25 active:scale-95 cursor-pointer min-h-[38px] transition-all"
-    : isSolar
-    ? "bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#b45309] hover:from-[#c25e0a] hover:to-[#ea580c] border border-[#f59e0b] text-[#ffffff] shadow-md shadow-[#b45309]/25 active:scale-95 cursor-pointer min-h-[38px] transition-all"
-    : isEthereal
-    ? "bg-gradient-to-r from-[#1e1b4b] via-[#312e81] to-[#1e1b4b] hover:from-[#312e81] hover:to-[#3730a3] border border-[#818cf8] text-[#f0f9ff] shadow-md shadow-[#818cf8]/20 active:scale-95 cursor-pointer min-h-[38px] transition-all"
-    : isCyberTech
-    ? "bg-gradient-to-r from-[#022c22] via-[#064e3b] to-[#022c22] hover:from-[#064e3b] hover:to-[#047857] border border-[#10b981] text-[#ecfdf5] shadow-md shadow-[#10b981]/20 active:scale-95 cursor-pointer min-h-[38px] transition-all"
-    : "bg-gradient-to-r from-[#2a2218] via-[#3d2f1f] to-[#2a2218] border border-[#c89b3c] hover:border-[#ffd700] text-[#ffd700] shadow-md shadow-[#c89b3c]/20 active:scale-95 cursor-pointer min-h-[38px] transition-all";
-
-  const aiIconClass = isLight
-    ? "text-[#ffe270]"
-    : isEthereal
-    ? "text-[#38bdf8]"
-    : isCyberTech
-    ? "text-[#34d399]"
-    : "text-[#ffd700]";
-
-  const aiTextClass = isLight
-    ? "text-[#ffffff]"
-    : isEthereal
-    ? "text-[#e0e7ff]"
-    : isCyberTech
-    ? "text-[#ecfdf5]"
-    : "text-[#ffd700]";
 
   // Scroll Arrows (< and >)
   const getScrollBtnClass = (enabled: boolean, direction: "left" | "right") => {
@@ -388,14 +354,14 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Action Tools Section - Properly Arranged Two-Tier Layout */}
           <div className="w-full max-w-2xl mx-auto flex flex-col items-center gap-2 sm:gap-2.5 py-1">
-            {/* Tier 1: Two Prominent Primary Pillars (Hero Buttons) */}
-            <div className="grid grid-cols-2 gap-2 sm:gap-3 w-full max-w-md px-1">
-              {/* Button 1: ΚΑΡΤΕΛΕΣ (21) */}
+            {/* Tier 1: Primary Pillar (Hero Button) */}
+            <div className="flex justify-center w-full max-w-md px-1">
+              {/* Button: ΚΑΡΤΕΛΕΣ (21) */}
               <button
                 type="button"
                 onClick={() => onSelectTab("all-tabs")}
                 id="header-all-tabs-portal-btn"
-                className={`flex items-center justify-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl border font-serif font-bold transition-all shadow-md cursor-pointer h-10 sm:h-11 ${allTabsBtnClass}`}
+                className={`flex items-center justify-center gap-2 min-w-[210px] sm:min-w-[250px] px-5 py-2 sm:py-2.5 rounded-xl border font-serif font-bold transition-all shadow-md cursor-pointer h-10 sm:h-11 ${allTabsBtnClass}`}
                 title="Πύλη Συντομεύσεων: Προβολή όλων των 21 καρτελών σε μεγάλο πίνακα"
               >
                 <LayoutGrid className={`w-4 h-4 shrink-0 ${allTabsIconClass}`} />
@@ -404,20 +370,6 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
                 <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${allTabsBadgeClass}`}>
                   21
-                </span>
-              </button>
-
-              {/* Button 2: Τ.Ν. ΙΩΑΝΝΗΣ */}
-              <button
-                type="button"
-                onClick={onOpenAiAssistant}
-                id="header-ai-assistant-btn"
-                className={`flex items-center justify-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl border font-serif font-bold transition-all shadow-md cursor-pointer h-10 sm:h-11 ${aiBtnClass}`}
-                title="Τ.Ν. ΙΩΑΝΝΗΣ 1.0 - Φιλολογική & Ισοψηφική Ερμηνεία"
-              >
-                <Sparkles className={`w-4 h-4 shrink-0 ${aiIconClass} animate-pulse`} />
-                <span className={`tracking-wider text-xs sm:text-sm font-bold whitespace-nowrap ${aiTextClass}`}>
-                  Τ.Ν. ΙΩΑΝΝΗΣ
                 </span>
               </button>
             </div>
@@ -491,23 +443,6 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="text-[11px] sm:text-xs font-sans font-medium whitespace-nowrap">Συντόμευση</span>
                 </button>
               )}
-
-              {/* Gemini API Key */}
-              <button
-                type="button"
-                onClick={onOpenApiKeyModal}
-                id="header-api-key-btn"
-                className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg sm:rounded-xl border relative h-8 sm:h-9 ${secondaryBtnClass}`}
-                title="Ρύθμιση API Key (AI ΙΩΑΝΝΗΣ)"
-              >
-                <Key className={`w-3.5 h-3.5 shrink-0 ${secondaryIconClass}`} />
-                <span className="text-[11px] sm:text-xs font-sans font-medium whitespace-nowrap">API Key</span>
-                {hasCustomApiKey ? (
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-emerald-950 animate-pulse ml-0.5" title="Προσωπικό κλειδί ενεργό" />
-                ) : (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#8c7e6c] ml-0.5" />
-                )}
-              </button>
 
               {/* Persistent Audio Play/Pause Button (MP3 Audio Player) */}
               <button

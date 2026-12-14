@@ -1,5 +1,5 @@
 /**
- * Comprehensive English to Greek translation dictionary for Gematria & vocabulary terms
+ * Comprehensive English to Greek translation dictionary & batch AI translator for Gematria terms
  */
 export const COMMON_ENGLISH_GREEK_TRANSLATIONS: Record<string, string> = {
   "COMPUTER": "Υπολογιστής",
@@ -140,22 +140,23 @@ export const COMMON_ENGLISH_GREEK_TRANSLATIONS: Record<string, string> = {
   "RESURRECTION": "Ανάσταση",
   "SALVATION": "Σωτηρία",
   "REDEMPTION": "Απολύτρωση",
+  "UNITED STATES": "Ηνωμένες Πολιτείες",
+  "ALGEBRAIC NUMBER THEORY": "Αλγεβρική Θεωρία Αριθμών",
 };
 
-// Word-by-word simple dictionary for compound phrases
 const WORD_DICT: Record<string, string> = {
-  "THE": "Ο / Η / Το",
-  "OF": "Του / Της",
-  "AND": "Και",
-  "IN": "Στο / Σε",
-  "FOR": "Για",
-  "WITH": "Με",
-  "TO": "Προς",
-  "FROM": "Από",
-  "BY": "Υπό / Από",
-  "IS": "Είναι",
-  "ARE": "Είναι",
-  "NOT": "Δεν",
+  "THE": "ο",
+  "OF": "του",
+  "AND": "και",
+  "IN": "σε",
+  "FOR": "για",
+  "WITH": "με",
+  "TO": "προς",
+  "FROM": "από",
+  "BY": "από",
+  "IS": "είναι",
+  "ARE": "είναι",
+  "NOT": "δεν",
   "GOD": "Θεός",
   "LORD": "Κύριος",
   "KING": "Βασιλιάς",
@@ -166,9 +167,9 @@ const WORD_DICT: Record<string, string> = {
   "STAR": "Αστέρι",
   "LIGHT": "Φως",
   "DARKNESS": "Σκότος",
-  "FIRE": "Πυρ / Φωτιά",
-  "WATER": "Ύδωρ / Νερό",
-  "AIR": "Αήρ / Αέρας",
+  "FIRE": "Φωτιά",
+  "WATER": "Νερό",
+  "AIR": "Αέρας",
   "SPIRIT": "Πνεύμα",
   "SOUL": "Ψυχή",
   "BODY": "Σώμα",
@@ -186,26 +187,26 @@ const WORD_DICT: Record<string, string> = {
   "BROTHER": "Αδελφός",
   "SISTER": "Αδελφή",
   "HOUSE": "Οίκος",
-  "CITY": "Πόλις",
+  "CITY": "Πόλη",
   "WAR": "Πόλεμος",
   "PEACE": "Ειρήνη",
   "POWER": "Δύναμη",
   "NUMBER": "Αριθμός",
   "NAME": "Όνομα",
-  "WORD": "Λόγος / Λέξη",
+  "WORD": "Λόγος",
   "CODE": "Κώδικας",
   "SECRET": "Μυστικό",
   "HIDDEN": "Κρυμμένο",
   "TRUE": "Αληθινός",
   "FALSE": "Ψευδής",
-  "EVIL": "Κακό / Πονηρό",
-  "GOOD": "Καλό / Αγαθό",
+  "EVIL": "Κακό",
+  "GOOD": "Αγαθό",
   "HOLY": "Άγιος",
   "SACRED": "Ιερός",
   "GREAT": "Μέγας",
   "BEAST": "Θηρίο",
   "DRAGON": "Δράκων",
-  "MARK": "Χάραγμα / Σημάδι",
+  "MARK": "Χάραγμα",
   "CHIP": "Τσιπ",
   "CARD": "Κάρτα",
   "BANK": "Τράπεζα",
@@ -222,41 +223,157 @@ const WORD_DICT: Record<string, string> = {
   "BEGINNING": "Αρχή",
   "FIRST": "Πρώτος",
   "LAST": "Έσχατος",
-  "ONE": "Ένας",
+  "ONE": "Ένα",
   "TWO": "Δύο",
   "THREE": "Τρία",
-  "SEVEN": "Επτά",
   "SIX": "Έξι",
+  "SEVEN": "Επτά",
   "NINE": "Εννέα",
   "TEN": "Δέκα",
   "HUNDRED": "Εκατό",
   "THOUSAND": "Χίλια",
 };
 
+// In-memory cache of accurate AI translations keyed by uppercase normalized phrase
+const translationMemoryCache = new Map<string, string>();
+
 /**
- * Translate an English word or phrase into Greek
+ * Returns true if the phrase contains Latin words requiring English-to-Greek translation
+ */
+export function needsGreekTranslation(phrase: string): boolean {
+  const trimmed = (phrase || "").trim();
+  if (!trimmed) return false;
+  return /[a-zA-Z]{2,}/.test(trimmed) || (/[a-zA-Z]/.test(trimmed) && !/[\u0370-\u03FF\u1F00-\u1FFF]/.test(trimmed));
+}
+
+/**
+ * Synchronous lookup for known dictionary / cached full-phrase translations.
+ * Never returns partial half-English / half-Greek strings.
  */
 export function translateEnglishToGreek(phrase: string): string | null {
   if (!phrase) return null;
   const clean = phrase.trim().toUpperCase();
+  if (!clean) return null;
 
-  // 1. Direct match in full phrase dictionary
+  // 1. Check live AI translation cache first
+  const cached = translationMemoryCache.get(clean);
+  if (cached) return cached;
+
+  // 2. Direct match in full phrase dictionary
   if (COMMON_ENGLISH_GREEK_TRANSLATIONS[clean]) {
     return COMMON_ENGLISH_GREEK_TRANSLATIONS[clean];
   }
 
-  // 2. Try word-by-word if multi-word phrase
-  const parts = clean.split(/\s+/);
-  if (parts.length > 1) {
-    const translatedParts = parts.map(p => COMMON_ENGLISH_GREEK_TRANSLATIONS[p] || WORD_DICT[p] || p.toLowerCase());
-    // Check if at least some words were translated
-    const hasTranslation = parts.some(p => COMMON_ENGLISH_GREEK_TRANSLATIONS[p] || WORD_DICT[p]);
-    if (hasTranslation) {
-      return translatedParts.join(" ");
+  // 3. Single word exact dictionary match
+  if (!clean.includes(" ")) {
+    return WORD_DICT[clean] || null;
+  }
+
+  // 4. Only combine word-by-word if EVERY word in the phrase exists in the dictionary
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length > 1 && parts.length <= 4) {
+    const allKnown = parts.every((p) => Boolean(COMMON_ENGLISH_GREEK_TRANSLATIONS[p] || WORD_DICT[p]));
+    if (allKnown) {
+      return parts.map((p) => COMMON_ENGLISH_GREEK_TRANSLATIONS[p] || WORD_DICT[p]).join(" ");
     }
-  } else if (WORD_DICT[clean]) {
-    return WORD_DICT[clean];
   }
 
   return null;
+}
+
+/**
+ * Client-browser fallback via Google Translate GTX (runs from user's browser IP when server AI key is unavailable)
+ */
+async function translateChunkViaBrowserGoogleTranslate(chunk: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (chunk.length === 0) return map;
+
+  // Use sub-chunks of 12 phrases separated by newline so line alignment stays 100% intact
+  const subSize = 12;
+  for (let i = 0; i < chunk.length; i += subSize) {
+    const sub = chunk.slice(i, i + subSize);
+    const normalizedLines = sub.map((p) => p.toLowerCase());
+    const joined = normalizedLines.join("\n");
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=el&dt=t&q=${encodeURIComponent(joined)}`;
+      const resp = await fetch(url);
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      if (!Array.isArray(data?.[0])) continue;
+      const fullTranslated = data[0].map((seg: any) => (typeof seg?.[0] === "string" ? seg[0] : "")).join("");
+      const outLines = fullTranslated.split(/\r?\n/);
+      if (outLines.length === sub.length) {
+        sub.forEach((orig, idx) => {
+          const tr = (outLines[idx] || "").trim();
+          if (tr && /[\u0370-\u03FF\u1F00-\u1FFF]/.test(tr)) {
+            map.set(orig, tr);
+          }
+        });
+      }
+    } catch {
+      // ignore sub-chunk failure
+    }
+  }
+  return map;
+}
+
+/**
+ * Batch-translates English/Latin phrases into fluent, accurate Greek via local dictionary
+ * and browser-direct Google Translate GTX (no Gemini API key or server AI endpoint required).
+ */
+export async function translatePhrasesBatchToGreek(
+  phrases: string[],
+  options?: {
+    customApiKey?: string;
+    chunkSize?: number;
+    maxPhrases?: number;
+    onChunkTranslated?: (resolved: Map<string, string>) => void;
+    signal?: AbortSignal;
+  }
+): Promise<Map<string, string>> {
+  const resolvedMap = new Map<string, string>();
+  const pendingToTranslate: string[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const raw of phrases) {
+    const upper = (raw || "").trim().toUpperCase();
+    if (!upper || seenKeys.has(upper)) continue;
+    seenKeys.add(upper);
+
+    if (!needsGreekTranslation(upper)) continue;
+
+    const cached = translationMemoryCache.get(upper) || COMMON_ENGLISH_GREEK_TRANSLATIONS[upper];
+    if (cached) {
+      resolvedMap.set(upper, cached);
+    } else {
+      pendingToTranslate.push(upper);
+    }
+  }
+
+  if (resolvedMap.size > 0 && options?.onChunkTranslated) {
+    options.onChunkTranslated(new Map(resolvedMap));
+  }
+
+  const maxLimit = options?.maxPhrases ?? 250;
+  const toProcess = pendingToTranslate.slice(0, maxLimit);
+  const chunkSize = Math.min(Math.max(options?.chunkSize ?? 35, 5), 50);
+
+  for (let i = 0; i < toProcess.length; i += chunkSize) {
+    if (options?.signal?.aborted) break;
+    const chunk = toProcess.slice(i, i + chunkSize);
+    const chunkMap = new Map<string, string>();
+
+    const browserMap = await translateChunkViaBrowserGoogleTranslate(chunk);
+    browserMap.forEach((cleanTr, orig) => {
+      translationMemoryCache.set(orig, cleanTr);
+      resolvedMap.set(orig, cleanTr);
+      chunkMap.set(orig, cleanTr);
+    });
+
+    if (chunkMap.size > 0 && options?.onChunkTranslated) {
+      options.onChunkTranslated(chunkMap);
+    }
+  }
+
+  return resolvedMap;
 }

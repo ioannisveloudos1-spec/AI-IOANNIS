@@ -18,7 +18,7 @@ interface ArchiveTabProps {
   onResetToDefault?: () => void;
   onImportItems: (items: SavedIsopsephyItem[]) => void;
   onSaveItem: (item: Omit<SavedIsopsephyItem, "id" | "createdAt">) => void;
-  onOpenAiModal: (text: string, number: number, words: string[]) => void;
+  onOpenAiModal?: (text: string, number: number, words: string[]) => void;
   currentAppTheme?: AppTheme;
   currentAppFontId?: string;
 }
@@ -775,15 +775,17 @@ export const ArchiveTab: React.FC<ArchiveTabProps> = ({
                       )}
 
                       <div className="flex items-center justify-between pt-2 text-[11px] font-mono text-[#736655] border-t border-[#261e16]">
-                        <button
-                          onClick={() =>
-                            onOpenAiModal(item.text, item.value, [item.text])
-                          }
-                          className="flex items-center gap-1 text-[10px] text-[#c89b3c] hover:text-[#f5ecd8] font-serif transition-colors"
-                        >
-                          <Sparkles className="w-3 h-3" />
-                          <span>AI Ανάλυση</span>
-                        </button>
+                        {onOpenAiModal ? (
+                          <button
+                            onClick={() =>
+                              onOpenAiModal(item.text, item.value, [item.text])
+                            }
+                            className="flex items-center gap-1 text-[10px] text-[#c89b3c] hover:text-[#f5ecd8] font-serif transition-colors"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>AI Ανάλυση</span>
+                          </button>
+                        ) : <span />}
                         
                         <div className="flex items-center gap-1.5">
                           <button
@@ -852,19 +854,21 @@ export const ArchiveTab: React.FC<ArchiveTabProps> = ({
                         <span className="text-xs font-serif text-[#a69680]">
                           {items.length} {items.length === 1 ? "στοιχείο" : "στοιχεία"}
                         </span>
-                        <button
-                          onClick={() =>
-                            onOpenAiModal(
-                              items.map((i) => i.text).join(", "),
-                              numberVal,
-                              items.map((i) => i.text)
-                            )
-                          }
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#221b14] hover:bg-[#30261a] border border-[#c89b3c]/40 text-xs text-[#e6c670] font-medium transition-colors"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>AI Ερμηνεία Ομάδας</span>
-                        </button>
+                        {onOpenAiModal && (
+                          <button
+                            onClick={() =>
+                              onOpenAiModal(
+                                items.map((i) => i.text).join(", "),
+                                numberVal,
+                                items.map((i) => i.text)
+                              )
+                            }
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#221b14] hover:bg-[#30261a] border border-[#c89b3c]/40 text-xs text-[#e6c670] font-medium transition-colors"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>AI Ερμηνεία Ομάδας</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1065,20 +1069,22 @@ export const ArchiveTab: React.FC<ArchiveTabProps> = ({
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenAiModal(
-                    compareItems.map((i) => `${i.text} (${i.value})`).join(" vs "),
-                    compareItems.reduce((acc, curr) => acc + curr.value, 0),
-                    compareItems.map((i) => i.text)
-                  )
-                }
-                className="px-3 py-1.5 rounded-xl bg-[#282015] hover:bg-[#382c1d] border border-[#c89b3c]/60 text-xs font-serif text-[#e6c670] flex items-center gap-1.5 transition-all shadow-sm"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#c89b3c]" />
-                <span>Συνδυαστική AI Ανάλυση</span>
-              </button>
+              {onOpenAiModal && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenAiModal(
+                      compareItems.map((i) => `${i.text} (${i.value})`).join(" vs "),
+                      compareItems.reduce((acc, curr) => acc + curr.value, 0),
+                      compareItems.map((i) => i.text)
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-xl bg-[#282015] hover:bg-[#382c1d] border border-[#c89b3c]/60 text-xs font-serif text-[#e6c670] flex items-center gap-1.5 transition-all shadow-sm"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#c89b3c]" />
+                  <span>Συνδυαστική AI Ανάλυση</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setCompareItemIds([])}
@@ -1151,14 +1157,16 @@ export const ArchiveTab: React.FC<ArchiveTabProps> = ({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenAiModal(item.text, item.value, [item.text])}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#251e16] hover:bg-[#33281d] border border-[#c89b3c]/40 text-xs text-[#e6c670] font-medium transition-colors"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-[#c89b3c]" />
-                    <span>AI Ερμηνεία</span>
-                  </button>
+                  {onOpenAiModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAiModal(item.text, item.value, [item.text])}
+                      className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#251e16] hover:bg-[#33281d] border border-[#c89b3c]/40 text-xs text-[#e6c670] font-medium transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#c89b3c]" />
+                      <span>AI Ερμηνεία</span>
+                    </button>
+                  )}
                 </div>
               );
             })}

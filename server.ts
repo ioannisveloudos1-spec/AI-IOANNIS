@@ -4,7 +4,7 @@ import fs from "fs";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -2098,94 +2098,193 @@ ${knownIsopsephiesMap[val] ? knownIsopsephiesMap[val].map(m => `- ${m}`).join("\
 
       let ai = getGenAI();
       if (customApiKey && typeof customApiKey === "string" && customApiKey.trim().length > 10) {
-        ai = new GoogleGenAI({ apiKey: customApiKey.trim() });
+        ai = new GoogleGenAI({
+          apiKey: customApiKey.trim(),
+          httpOptions: {
+            headers: {
+              "User-Agent": "aistudio-build",
+            },
+          },
+        });
+      }
+
+      if (!ai) {
+        return res.status(503).json({
+          success: false,
+          error: "Δεν έχει ρυθμιστεί κλειδί Gemini API στο περιβάλλον διακομιστή.",
+        });
       }
 
       let prompt = "";
       if (direction === "en_to_el") {
-        prompt = `Είσαι η «Τ.Ν. ΙΩΑΝΝΗΣ 1.0», έγκριτος μεταφραστής. Μετάφρασε το ακόλουθο αγγλικό κείμενο σε άπταιστα, φυσικά και ακριβή Ελληνικά (αν περιέχει θεολογικούς, φιλοσοφικούς, ιστορικούς ή βιβλικούς όρους, χρησιμοποίησε την αρμόζουσα ελληνική ορολογία). Επίστρεψε ΜΟΝΟ την τελική ελληνική μετάφραση, χωρίς εισαγωγικά, χωρίς επεξηγηματικά σχόλια και χωρίς markdown επικεφαλίδες:\n\n${text}`;
+        prompt = `Είσαι έγκριτος δίγλωσσος μεταφραστής. Μετάφρασε το ακόλουθο αγγλικό κείμενο σε άπταιστα, φυσικά και ακριβή Ελληνικά (αν περιέχει θεολογικούς, φιλοσοφικούς, ιστορικούς ή βιβλικούς όρους, χρησιμοποίησε την αρμόζουσα ελληνική ορολογία). Επίστρεψε ΜΟΝΟ την τελική ελληνική μετάφραση, χωρίς εισαγωγικά, χωρίς επεξηγηματικά σχόλια και χωρίς markdown επικεφαλίδες:\n\n${text}`;
       } else if (direction === "el_to_en") {
-        prompt = `You are "AI IOANNIS 1.0", expert classical and modern Greek translator. Translate the following Greek text (ancient, biblical, Byzantine or modern) into fluent, accurate English. Return ONLY the English translation, without quotation marks, without commentary and without markdown headers:\n\n${text}`;
+        prompt = `You are an expert classical and modern Greek translator. Translate the following Greek text (ancient, biblical, Byzantine or modern) into fluent, accurate English. Return ONLY the English translation, without quotation marks, without commentary and without markdown headers:\n\n${text}`;
       } else if (direction === "ancient_to_modern") {
-        prompt = `Είσαι η «Τ.Ν. ΙΩΑΝΝΗΣ 1.0», ειδικός στην αρχαιοελληνική και πατερική γραμματεία. Απόδωσε το παρακάτω αρχαίο ελληνικό κείμενο σε ρέοντα, κατανοητά και πιστά Νέα Ελληνικά. Επίστρεψε ΜΟΝΟ τη νεοελληνική απόδοση, χωρίς εισαγωγικά και χωρίς επεξηγήσεις:\n\n${text}`;
+        prompt = `Είσαι ειδικός στην αρχαιοελληνική και πατερική γραμματεία. Απόδωσε το παρακάτω αρχαίο ελληνικό κείμενο σε ρέοντα, κατανοητά και πιστά Νέα Ελληνικά. Επίστρεψε ΜΟΝΟ τη νεοελληνική απόδοση, χωρίς εισαγωγικά και χωρίς επεξηγήσεις:\n\n${text}`;
       } else {
         return res.status(400).json({ success: false, error: "Μη έγκυρη κατεύθυνση μετάφρασης" });
       }
 
-      let translatedText = "";
-      let modelUsed = "Offline";
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
 
-      if (ai) {
-        const candidateModels = ["gemini-3.7-flash", "gemini-flash-latest", "gemini-2.5-flash"];
-        for (const modelName of candidateModels) {
-          try {
-            const response = await ai.models.generateContent({
-              model: modelName,
-              contents: prompt,
-            });
-            if (response && response.text) {
-              translatedText = response.text.trim();
-              modelUsed = `Τ.Ν. ΙΩΑΝΝΗΣ 1.0 (${modelName})`;
-              break;
-            }
-          } catch (err: any) {
-            console.warn(`Translate API error with ${modelName}:`, err?.message || err);
-          }
-        }
-      }
-
+      const translatedText = (response?.text || "").trim();
       if (!translatedText) {
-        // Fallback to offline word-by-word / dictionary translation
-        if (direction === "en_to_el") {
-          const dict: Record<string, string> = {
-            "JOHN": "Γιάννης", "TRUE": "Αληθώς", "JOHN TRUE": "Γιάννης Αληθώς",
-            "JESUS": "Ιησούς", "CHRIST": "Χριστός", "JESUS CHRIST": "Ιησούς Χριστός",
-            "GOD": "Θεός", "LORD": "Κύριος", "HOLY": "Άγιος", "SPIRIT": "Πνεύμα",
-            "HOLY SPIRIT": "Άγιο Πνεύμα", "FATHER": "Πατήρ", "SON": "Υιός",
-            "LOVE": "Αγάπη", "LIGHT": "Φως", "TRUTH": "Αλήθεια", "PEACE": "Ειρήνη",
-            "LIFE": "Ζωή", "WORD": "Λόγος", "FAITH": "Πίστη", "HOPE": "Ελπίδα",
-            "WISDOM": "Σοφία", "COMPUTER": "Υπολογιστής", "CORONA VIRUS": "Κορωνοϊός",
-            "MORNING STAR": "Πρωινός Αστήρ", "SACRED GEOMETRY": "Ιερά Γεωμετρία",
-            "ONE TWO THREE": "Ένα Δύο Τρία", "WE ARE NOT ALONE": "Δεν Είμαστε Μόνοι",
-            "NUCLEAR WEAPON": "Πυρηνικό Όπλο", "SAVED IN JESUS": "Σωσμένος εν Ιησού",
-            "RIGHTEOUS GOD": "Δίκαιος Θεός", "THE GOD OF LIGHT": "Ο Θεός του Φωτός"
-          };
-          const cleanKey = text.trim().toUpperCase();
-          if (dict[cleanKey]) {
-            translatedText = dict[cleanKey];
-          } else {
-            const words = text.trim().split(/\s+/);
-            translatedText = words.map(w => dict[w.toUpperCase()] || w).join(" ");
-          }
-        } else if (direction === "el_to_en") {
-          const dict: Record<string, string> = {
-            "ΓΙΑΝΝΗΣ": "John", "ΙΩΑΝΝΗΣ": "John", "ΑΛΗΘΩΣ": "Truly", "ΑΛΗΘΕΙΑ": "Truth",
-            "ΙΗΣΟΥΣ": "Jesus", "ΧΡΙΣΤΟΣ": "Christ", "ΘΕΟΣ": "God", "ΚΥΡΙΟΣ": "Lord",
-            "ΑΓΑΠΗ": "Love", "ΦΩΣ": "Light", "ΖΩΗ": "Life", "ΛΟΓΟΣ": "Word",
-            "ΣΟΦΙΑ": "Wisdom", "ΕΙΡΗΝΗ": "Peace", "ΠΙΣΤΗ": "Faith", "ΕΛΠΙΔΑ": "Hope"
-          };
-          const cleanKey = text.trim().toUpperCase();
-          if (dict[cleanKey]) {
-            translatedText = dict[cleanKey];
-          } else {
-            const words = text.trim().split(/\s+/);
-            translatedText = words.map(w => dict[w.toUpperCase()] || w).join(" ");
-          }
-        } else {
-          translatedText = text;
-        }
-        modelUsed = "Offline Λεξικό";
+        return res.status(502).json({
+          success: false,
+          error: "Αποτυχία λήψης μετάφρασης από την υπηρεσία.",
+        });
       }
 
       return res.json({
         success: true,
         translation: translatedText,
         direction,
-        modelUsed,
+        modelUsed: "gemini-4-hydrogen",
       });
     } catch (err: any) {
-      console.error("Translate endpoint fatal error:", err);
-      return res.status(500).json({ success: false, error: err?.message || "Internal error" });
+      const msg = String(err?.message || err || "");
+      console.error("Translate endpoint error:", msg);
+      if (/API_KEY_INVALID|UNAUTHENTICATED|PERMISSION_DENIED|ACCESS_TOKEN_TYPE_UNSUPPORTED|401|403/i.test(msg)) {
+        return res.status(401).json({
+          success: false,
+          error: "Το κλειδί Gemini API δεν είναι έγκυρο ή δεν έχει ρυθμιστεί στο Settings > Secrets.",
+        });
+      }
+      if (/RESOURCE_EXHAUSTED|429/i.test(msg)) {
+        return res.status(429).json({
+          success: false,
+          error: "Υπέρβαση ορίου αιτημάτων μετάφρασης (429).",
+        });
+      }
+      return res.status(500).json({ success: false, error: msg || "Internal error" });
+    }
+  });
+
+  // Batch Phrase Translation Endpoint for scraped web / gematria results
+  app.post("/api/translate-batch", async (req, res) => {
+    try {
+      const { phrases, direction = "en_to_el", customApiKey } = req.body;
+      if (!Array.isArray(phrases) || phrases.length === 0) {
+        return res.status(400).json({ success: false, error: "Κενή λίστα φράσεων προς μετάφραση." });
+      }
+
+      let ai = getGenAI();
+      if (customApiKey && typeof customApiKey === "string" && customApiKey.trim().length > 10) {
+        ai = new GoogleGenAI({
+          apiKey: customApiKey.trim(),
+          httpOptions: {
+            headers: {
+              "User-Agent": "aistudio-build",
+            },
+          },
+        });
+      }
+
+      if (!ai) {
+        return res.status(503).json({
+          success: false,
+          error: "Η υπηρεσία αυτόματης μετάφρασης δεν είναι διαθέσιμη (λείπει το κλειδί API).",
+        });
+      }
+
+      const cleanedList: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of phrases.slice(0, 60)) {
+        if (typeof raw !== "string") continue;
+        const trimmed = raw.trim().slice(0, 220);
+        if (!trimmed || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        cleanedList.push(trimmed);
+      }
+
+      if (cleanedList.length === 0) {
+        return res.json({ success: true, translations: {}, count: 0 });
+      }
+
+      const indexedInput = cleanedList.map((text, index) => ({ index, text }));
+      const sysInstruction =
+        direction === "el_to_en"
+          ? "You are an expert translator from Greek to fluent, natural English. Translate every numbered phrase completely and accurately. Never leave untranslated source words unless they are proper acronyms."
+          : "Είσαι έγκριτος μεταφραστής από τα Αγγλικά (και ξένες φράσεις ισοψηφίας/λεξαρίθμων) στα φυσικά, σωστά Νέα Ελληνικά. Μετάφρασε ΟΛΟΚΛΗΡΗ κάθε αριθμημένη φράση στα Ελληνικά με σωστή σύνταξη και νόημα. Μην αφήνεις αγγλικές λέξεις αμετάφραστες (εκτός από καθαρά ακρωνύμια ή μονογράμματα αρχικών όπως JC, NATO, RFID, USA). Απόδωσε φυσικά ελληνικά σε κάθε φράση.";
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: `Μετάφρασε όλες τις παρακάτω φράσεις (${cleanedList.length} στοιχεία):\n${JSON.stringify(indexedInput)}`,
+        config: {
+          systemInstruction: sysInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                index: { type: Type.INTEGER, description: "Το 0-based index της φράσης εισόδου." },
+                translation: { type: Type.STRING, description: "Η πλήρης και φυσική ελληνική μετάφραση της φράσης." },
+              },
+              required: ["index", "translation"],
+            },
+          },
+        },
+      });
+
+      const rawJson = (response?.text || "[]").trim();
+      let parsedItems: Array<{ index: number; translation: string }> = [];
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (Array.isArray(parsed)) parsedItems = parsed;
+      } catch {
+        return res.status(502).json({
+          success: false,
+          error: "Μη έγκυρη απόκριση μετάφρασης από το μοντέλο.",
+        });
+      }
+
+      const translations: Record<string, string> = {};
+      for (const item of parsedItems) {
+        if (
+          item &&
+          typeof item.index === "number" &&
+          item.index >= 0 &&
+          item.index < cleanedList.length &&
+          typeof item.translation === "string"
+        ) {
+          const orig = cleanedList[item.index];
+          const tr = item.translation.trim();
+          if (tr) {
+            translations[orig] = tr;
+          }
+        }
+      }
+
+      return res.json({
+        success: true,
+        translations,
+        count: Object.keys(translations).length,
+      });
+    } catch (err: any) {
+      const msg = String(err?.message || err || "");
+      console.error("Batch translate endpoint error:", msg);
+      if (/API_KEY_INVALID|UNAUTHENTICATED|PERMISSION_DENIED|ACCESS_TOKEN_TYPE_UNSUPPORTED|401|403/i.test(msg)) {
+        return res.status(401).json({
+          success: false,
+          error: "Το κλειδί Gemini API δεν είναι έγκυρο. Ελέγξτε το στο Settings > Secrets.",
+        });
+      }
+      if (/RESOURCE_EXHAUSTED|429/i.test(msg)) {
+        return res.status(429).json({
+          success: false,
+          error: "Υπέρβαση ορίου αιτημάτων (429).",
+        });
+      }
+      return res.status(500).json({ success: false, error: msg || "Σφάλμα μαζικής μετάφρασης" });
     }
   });
 

@@ -410,36 +410,38 @@ export function extractPureEnglishText(textWithParen: string): string {
 }
 
 /**
- * Online AI-powered translation with automatic fallback to offline dictionary
+ * Online translation via browser-direct Google Translate GTX with automatic fallback to local dictionary
  */
 export async function fetchOnlineTranslation(
   text: string,
   direction: TranslationDirection = "en_to_el",
-  customApiKey?: string
+  _customApiKey?: string
 ): Promise<{ success: boolean; translation: string; modelUsed?: string }> {
   if (!text || !text.trim()) {
     return { success: false, translation: "" };
   }
 
-  try {
-    const response = await fetch("/api/translate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: text.trim(),
-        direction,
-        customApiKey,
-      }),
-    });
+  const cleanText = text.trim();
+  const sl = direction === "el_to_en" ? "el" : "en";
+  const tl = direction === "el_to_en" ? "en" : "el";
 
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(cleanText)}`;
+    const response = await fetch(url);
     if (response.ok) {
       const data = await response.json();
-      if (data.success && data.translation) {
-        return {
-          success: true,
-          translation: data.translation.trim(),
-          modelUsed: data.modelUsed || "Τ.Ν. ΙΩΑΝΝΗΣ 1.0",
-        };
+      if (Array.isArray(data?.[0])) {
+        const translated = data[0]
+          .map((seg: any) => (typeof seg?.[0] === "string" ? seg[0] : ""))
+          .join("")
+          .trim();
+        if (translated) {
+          return {
+            success: true,
+            translation: translated,
+            modelUsed: "Αυτόματη Μετάφραση",
+          };
+        }
       }
     }
   } catch (err) {
@@ -448,12 +450,12 @@ export async function fetchOnlineTranslation(
 
   // Offline fallback
   if (direction === "en_to_el") {
-    const local = translateEnglishToGreekSync(text);
+    const local = translateEnglishToGreekSync(cleanText);
     return { success: true, translation: local, modelUsed: "Τοπικό Λεξικό" };
   } else if (direction === "el_to_en") {
-    const local = translateGreekToEnglishSync(text);
+    const local = translateGreekToEnglishSync(cleanText);
     return { success: true, translation: local, modelUsed: "Τοπικό Λεξικό" };
   }
 
-  return { success: true, translation: text, modelUsed: "Αρχικό Κείμενο" };
+  return { success: true, translation: cleanText, modelUsed: "Αρχικό Κείμενο" };
 }

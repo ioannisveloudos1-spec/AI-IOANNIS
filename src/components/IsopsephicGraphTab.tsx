@@ -18,7 +18,7 @@ import { calculatePythmen, numberToGreekNumeral } from "../utils/isopsephy";
 interface IsopsephicGraphTabProps {
   savedItems: SavedIsopsephyItem[];
   onSaveItem: (item: Omit<SavedIsopsephyItem, "id" | "createdAt">) => void;
-  onOpenAiModal: (text: string, number: number, words: string[]) => void;
+  onOpenAiModal?: (text: string, number: number, words: string[]) => void;
   onNavigateToCalculator?: () => void;
 }
 
@@ -545,15 +545,17 @@ export const IsopsephicGraphTab: React.FC<IsopsephicGraphTabProps> = ({
 
               {/* Action Buttons */}
               <div className="space-y-2 pt-2">
-                <button
-                  onClick={() =>
-                    onOpenAiModal(selectedNode.label, selectedNode.value, [selectedNode.label])
-                  }
-                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#8a6825] to-[#c89b3c] hover:from-[#9c762b] hover:to-[#dbaa45] text-black font-serif font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>AI Ερμηνεία Κόμβου</span>
-                </button>
+                {onOpenAiModal && (
+                  <button
+                    onClick={() =>
+                      onOpenAiModal(selectedNode.label, selectedNode.value, [selectedNode.label])
+                    }
+                    className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[#8a6825] to-[#c89b3c] hover:from-[#9c762b] hover:to-[#dbaa45] text-black font-serif font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>AI Ερμηνεία Κόμβου</span>
+                  </button>
+                )}
 
                 <button
                   onClick={() =>

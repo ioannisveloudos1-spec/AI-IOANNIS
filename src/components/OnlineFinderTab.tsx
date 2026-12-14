@@ -50,7 +50,11 @@ import {
   getAlphabetChart,
 } from "../utils/isopsephy";
 import { SavedIsopsephyItem, NumberingSystem } from "../types";
-import { translateEnglishToGreek } from "../utils/translator";
+import {
+  translateEnglishToGreek,
+  needsGreekTranslation,
+  translatePhrasesBatchToGreek,
+} from "../utils/translator";
 import {
   TOPIC_CATEGORIES,
   categorizeTerm,
@@ -249,29 +253,6 @@ const PRESET_TARGETS = [
   { num: 1049, label: "ΠΑΡΑΚΛΗΤΟΣ", desc: "Το Πνεύμα της Αληθείας (1049)" },
 ];
 
-const PRESET_URLS = [
-  {
-    name: "Arithmosofia: 666 (7 Σελίδες)",
-    url: "https://www.arithmosofia.com/ResultsByValue.aspx?value=666",
-    desc: "Βάση ισοψηφιών — αυτόματη σάρωση όλων των σελίδων (1-7)",
-  },
-  {
-    name: "Βικιπαίδεια: Ισοψηφία",
-    url: "https://el.wikipedia.org/wiki/%CE%99%CF%83%CE%BF%CF%88%CE%B7%CF%86%CE%AF%CE%B1",
-    desc: "Ιστορικό άρθρο & εσωτερικοί σύνδεσμοι για την αρχαία ελληνική ισοψηφία",
-  },
-  {
-    name: "Πλάτων - Τίμαιος (Βικιθήκη)",
-    url: "https://el.wikisource.org/wiki/%CE%A4%CE%AF%CE%BC%CE%B1%CE%B9%CE%BF%CF%82",
-    desc: "Κοσμολογία και πυθαγόρεια αρμονία",
-  },
-  {
-    name: "Ευαγγέλιο κατά Ιωάννη (Κεφ. 1)",
-    url: "https://el.wikisource.org/wiki/%CE%9A%CE%B1%CF%84%CE%AC_%CE%99%CF%89%CE%AC%CE%BD%CE%BD%CE%B7%CE%BD",
-    desc: "«Ἐν ἀρχῇ ἦν ὁ Λόγος» & όλα τα κεφάλαια",
-  },
-];
-
 export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
   onSaveItem,
   onOpenAiModal,
@@ -287,8 +268,8 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
   const [targetResults, setTargetResults] = useState<OnlineResultItem[]>([]);
   const [targetCombinations, setTargetCombinations] = useState<OnlineCombinationItem[]>([]);
   const [targetSourceType, setTargetSourceType] = useState<string>("");
-  const [customApiKey, setCustomApiKey] = useState<string>("");
   const [savedTargets, setSavedTargets] = useState<Set<string>>(new Set());
+  const [targetTranslationsMap, setTargetTranslationsMap] = useState<Record<string, string>>({});
   const [searchProgress, setSearchProgress] = useState<number>(0);
   const [searchStatusStage, setSearchStatusStage] = useState<string>("");
 
@@ -326,6 +307,8 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
     totalFound: 0,
   });
   const abortCrawlerRef = useRef<boolean>(false);
+  const [isTranslatingResults, setIsTranslatingResults] = useState<boolean>(false);
+  const [translationStatusMsg, setTranslationStatusMsg] = useState<string>("");
 
   // APK & Web Environment state
   const [isApkMode] = useState<boolean>(() => isApkOrMobileWebView());
@@ -655,11 +638,11 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
     const stages = isEng ? [
       { progress: 20, stage: "Ανάκτηση βάσεων δεδομένων & Αγγλικής Αρίθμησης (x6)..." },
       { progress: 45, stage: "Υπολογισμός τιμών: A=6, B=12, C=18 ... Z=156..." },
-      { progress: 70, stage: "Σύνδεση με AI & σάρωση διεθνούς βιβλιογραφίας..." },
+      { progress: 70, stage: "Σάρωση διεθνούς βιβλιογραφίας & κειμένων..." },
       { progress: 88, stage: `Επαλήθευση ακριβούς αθροίσματος target = ${num}...` },
     ] : [
       { progress: 18, stage: "Ανάκτηση σώματος κλασικής & πυθαγόρειας γραμματείας..." },
-      { progress: 38, stage: "Σύνδεση με AI & σάρωση διαδικτυακών πηγών / lexica..." },
+      { progress: 38, stage: "Σάρωση διαδικτυακών πηγών & lexica..." },
       { progress: 58, stage: "Έρευνα σε εκκλησιαστικά, ομηρικά & πλατωνικά κείμενα..." },
       { progress: 78, stage: `Επαλήθευση ακριβούς αθροίσματος = ${num} (Ιωνική)...` },
     ];
@@ -680,7 +663,6 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
         body: JSON.stringify({
           targetNumber: num,
           system: selectedGematriaSystem,
-          customApiKey,
         }),
       }).catch(() => null);
 
@@ -691,7 +673,6 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
           body: JSON.stringify({
             targetNumber: num,
             system: selectedGematriaSystem,
-            customApiKey,
           }),
         }).catch(() => null);
       }
@@ -723,6 +704,20 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
 
           setTargetResults(enrichedResults);
           setTargetCombinations(data.combinations || []);
+          const engList = enrichedResults.map((r) => r.text).filter((t) => needsGreekTranslation(t));
+          if (engList.length > 0) {
+            void translatePhrasesBatchToGreek(engList, {
+              onChunkTranslated: (chunkMap) => {
+                setTargetTranslationsMap((prev) => {
+                  const next = { ...prev };
+                  chunkMap.forEach((tr, orig) => {
+                    next[orig] = tr;
+                  });
+                  return next;
+                });
+              },
+            });
+          }
           return;
         }
       }
@@ -747,6 +742,20 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
 
       setTargetResults(enrichedResults);
       setTargetCombinations(clientCorpusResult.combinations);
+      const engFallbackList = enrichedResults.map((r) => r.text).filter((t) => needsGreekTranslation(t));
+      if (engFallbackList.length > 0) {
+        void translatePhrasesBatchToGreek(engFallbackList, {
+          onChunkTranslated: (chunkMap) => {
+            setTargetTranslationsMap((prev) => {
+              const next = { ...prev };
+              chunkMap.forEach((tr, orig) => {
+                next[orig] = tr;
+              });
+              return next;
+            });
+          },
+        });
+      }
     } catch {
       clearInterval(interval);
       // Even on exception, provide client-side corpus results rather than failing
@@ -1203,6 +1212,43 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
         }
       }
 
+      // Automatically batch-translate any foreign/English phrases into fluent Greek
+      const phrasesNeedingTranslation = Array.from(wordFreqMap.entries())
+        .filter(([txt, info]) => !info.translation && needsGreekTranslation(txt))
+        .map(([txt]) => txt);
+
+      if (phrasesNeedingTranslation.length > 0 && !abortCrawlerRef.current) {
+        setIsTranslatingResults(true);
+        let translatedSoFar = 0;
+        setTranslationStatusMsg(
+          `Απόδοση ελληνικής μετάφρασης για ${phrasesNeedingTranslation.length} φράσεις...`
+        );
+        setCrawlerProgress((prev) => ({
+          ...prev,
+          percent: 96,
+          statusText: `Μετάφραση ${phrasesNeedingTranslation.length} ξενόγλωσσων φράσεων στα Ελληνικά...`,
+        }));
+
+        await translatePhrasesBatchToGreek(phrasesNeedingTranslation, {
+          chunkSize: 35,
+          maxPhrases: 300,
+          onChunkTranslated: (chunkMap) => {
+            chunkMap.forEach((tr, orig) => {
+              const entry = wordFreqMap.get(orig);
+              if (entry) entry.translation = tr;
+            });
+            translatedSoFar += chunkMap.size;
+            setTranslationStatusMsg(
+              `Μεταφράστηκαν ${Math.min(translatedSoFar, phrasesNeedingTranslation.length)}/${phrasesNeedingTranslation.length} φράσεις στα Ελληνικά`
+            );
+            flushLiveMatches();
+          },
+        });
+
+        setIsTranslatingResults(false);
+        setTranslationStatusMsg("");
+      }
+
       // Auto-save completed session to database history
       if (wordFreqMap.size > 0) {
         const sessionItems = Array.from(wordFreqMap.entries()).map(([txt, info]) => ({
@@ -1254,6 +1300,39 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
     } finally {
       setIsRangeCrawling(false);
       setIsFetchingUrl(false);
+      setIsTranslatingResults(false);
+    }
+  };
+
+  // Manual re-translate / complete missing translations for current URL results
+  const handleTranslateAllUrlMatches = async () => {
+    const missing = urlScannedMatches
+      .filter((m) => needsGreekTranslation(m.text) && (!m.translation || /[a-z]{3,}/.test(m.translation)))
+      .map((m) => m.text);
+    const targets =
+      missing.length > 0
+        ? missing
+        : urlScannedMatches.filter((m) => needsGreekTranslation(m.text)).map((m) => m.text);
+    if (targets.length === 0) return;
+
+    setIsTranslatingResults(true);
+    setTranslationStatusMsg(`Μετάφραση ${targets.length} φράσεων στα Ελληνικά...`);
+    try {
+      await translatePhrasesBatchToGreek(targets, {
+        chunkSize: 35,
+        maxPhrases: 300,
+        onChunkTranslated: (chunkMap) => {
+          setUrlScannedMatches((prev) =>
+            prev.map((m) => {
+              const tr = chunkMap.get(m.text.trim().toUpperCase());
+              return tr ? { ...m, translation: tr } : m;
+            })
+          );
+        },
+      });
+    } finally {
+      setIsTranslatingResults(false);
+      setTranslationStatusMsg("");
     }
   };
 
@@ -1328,6 +1407,22 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
       .sort((a, b) => b.count - a.count);
 
     setBatchMatches(matches);
+
+    const toTranslate = matches
+      .filter((m) => !m.translation && needsGreekTranslation(m.text))
+      .map((m) => m.text);
+    if (toTranslate.length > 0) {
+      void translatePhrasesBatchToGreek(toTranslate, {
+        onChunkTranslated: (chunkMap) => {
+          setBatchMatches((prev) =>
+            prev.map((m) => {
+              const tr = chunkMap.get(m.text.trim().toUpperCase());
+              return tr ? { ...m, translation: tr } : m;
+            })
+          );
+        },
+      });
+    }
   };
 
   const handleSaveResult = (res: OnlineResultItem) => {
@@ -1562,7 +1657,9 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {targetResults.map((item, idx) => {
                   const isSaved = savedTargets.has(item.text);
-                  const engTranslation = translateEnglishToGreek(item.text);
+                  const engTranslation =
+                    targetTranslationsMap[item.text.trim().toUpperCase()] ||
+                    translateEnglishToGreek(item.text);
                   return (
                     <div
                       key={idx}
@@ -1688,7 +1785,7 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                           if (vm) setFilterTargetFromUrl(vm[1]);
                         }
                       }}
-                      placeholder="π.χ. https://www.arithmosofia.com/ResultsByValue.aspx?value=666"
+                      placeholder="π.χ. http://example.gr"
                       className="w-full pl-12 pr-4 py-3.5 rounded-xl bg-[#120f0c] border border-[#c89b3c]/40 text-[#f5ebd7] text-sm font-sans placeholder-[#5a4e40] focus:border-[#c89b3c] focus:ring-1 focus:ring-[#c89b3c] outline-none transition-all"
                     />
                     <Globe className="w-5 h-5 text-[#c89b3c] absolute left-4 top-1/2 -translate-y-1/2" />
@@ -1717,35 +1814,6 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                   >
                     <ExternalLink className="w-4 h-4" />
                   </button>
-                </div>
-
-                {/* Quick Preset URLs */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[11px] font-serif text-[#8c7e6c] mr-1">Έτοιμες Πηγές:</span>
-                  {PRESET_URLS.map((preset, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => {
-                        setTargetUrl(preset.url);
-                        if (/arithmosofia\.com/i.test(preset.url)) {
-                          setUrlGematriaSystem(NumberingSystem.IONIAN);
-                          const vm = preset.url.match(/[?&]value=(\d+)/i);
-                          if (vm) setFilterTargetFromUrl(vm[1]);
-                        } else if (/gematrix\.org/i.test(preset.url)) {
-                          setUrlGematriaSystem(NumberingSystem.ENGLISH_BASE6);
-                        }
-                      }}
-                      title={preset.desc}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-serif transition-colors cursor-pointer border ${
-                        targetUrl === preset.url
-                          ? "bg-[#c89b3c]/25 border-[#c89b3c] text-[#e6c670] font-semibold"
-                          : "bg-[#18130e] border-[#c89b3c]/25 text-[#a89984] hover:text-[#e6c670] hover:bg-[#251d16]"
-                      }`}
-                    >
-                      {preset.name}
-                    </button>
-                  ))}
                 </div>
 
                 {/* URL Connection Test Diagnosis Banner */}
@@ -2197,6 +2265,24 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {/* Translate All Foreign Phrases Button */}
+                  {urlScannedMatches.some((m) => needsGreekTranslation(m.text)) && (
+                    <button
+                      type="button"
+                      disabled={isTranslatingResults}
+                      onClick={handleTranslateAllUrlMatches}
+                      className="px-3 py-2 rounded-lg bg-[#1d170f] hover:bg-[#2c2215] border border-[#c89b3c]/50 text-[#e6c670] text-xs font-serif font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                      title="Ακριβής ελληνική μετάφραση για όλες τις ξενόγλωσσες φράσεις"
+                    >
+                      <Languages className={`w-4 h-4 text-[#c89b3c] ${isTranslatingResults ? "animate-pulse" : ""}`} />
+                      <span>
+                        {isTranslatingResults
+                          ? translationStatusMsg || "Μετάφραση..."
+                          : "Μετάφραση στα Ελληνικά"}
+                      </span>
+                    </button>
+                  )}
+
                   {/* Export CSV (Excel) Button */}
                   <button
                     type="button"

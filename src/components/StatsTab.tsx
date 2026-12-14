@@ -36,7 +36,7 @@ import {
 interface StatsTabProps {
   currentSearchText?: string;
   savedItems?: SavedIsopsephyItem[];
-  onOpenAiModal: (text: string, number: number, words: string[]) => void;
+  onOpenAiModal?: (text: string, number: number, words: string[]) => void;
   onNavigateToCalculator?: (word?: string) => void;
 }
 
@@ -564,13 +564,15 @@ export const StatsTab: React.FC<StatsTabProps> = ({
                     {item.συχνότητα}x
                   </td>
                   <td className="py-2.5 px-3 text-right">
-                    <button
-                      onClick={() => onOpenAiModal(item.word, item.λεξάριθμος, [item.word])}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#282017] hover:bg-[#382d21] text-[#e6c670] border border-[#4a3a29] text-[11px] font-medium transition-colors min-h-[36px] cursor-pointer"
-                    >
-                      <Sparkles className="w-3 h-3 text-[#c89b3c]" />
-                      <span>Ερμηνεία</span>
-                    </button>
+                    {onOpenAiModal && (
+                      <button
+                        onClick={() => onOpenAiModal(item.word, item.λεξάριθμος, [item.word])}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#282017] hover:bg-[#382d21] text-[#e6c670] border border-[#4a3a29] text-[11px] font-medium transition-colors min-h-[36px] cursor-pointer"
+                      >
+                        <Sparkles className="w-3 h-3 text-[#c89b3c]" />
+                        <span>Ερμηνεία</span>
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

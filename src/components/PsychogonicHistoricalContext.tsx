@@ -167,7 +167,7 @@ export const PsychogonicHistoricalContext: React.FC = () => {
   const [selectedTheme, setSelectedTheme] = useState<HistoricalTheme>("all");
   const [content, setContent] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [modelUsed, setModelUsed] = useState<string>("Τ.Ν. ΙΩΑΝΝΗΣ 1.0");
+  const [modelUsed, setModelUsed] = useState<string>("Ιστορική Βάση Δεδομένων");
   const [copied, setCopied] = useState<boolean>(false);
   const [activeLightboxImage, setActiveLightboxImage] = useState<GalleryImage | null>(null);
   const [isPlayingAudio, setIsPlayingAudio] = useState<boolean>(false);
@@ -177,17 +177,14 @@ export const PsychogonicHistoricalContext: React.FC = () => {
   const oscRef = useRef<OscillatorNode | null>(null);
   const gainRef = useRef<GainNode | null>(null);
 
-  // Fetch or synthesize context from Gemini API
   const fetchHistoricalAnalysis = async (theme: HistoricalTheme) => {
     setIsLoading(true);
     try {
-      const userApiKey = localStorage.getItem("GEMINI_USER_API_KEY") || undefined;
       const res = await fetch("/api/gemini/psychogonic-historical-context", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           theme,
-          customApiKey: userApiKey,
         }),
       });
 
@@ -302,7 +299,7 @@ export const PsychogonicHistoricalContext: React.FC = () => {
             <p className="text-sm text-[#ebd8c5] leading-relaxed">
               Επιστημονική, φιλολογική και γεωμετρική ανάλυση της επίδρασης του αριθμού <strong>216</strong> στην
               Πλατωνική κοσμογονία (<em>Πολιτεία 546c</em>), την Πυθαγόρεια θεωρία των αριθμών (<em>3³ + 4³ + 5³ = 6³</em>),
-              την περίοδο μετενσάρκωσης των ψυχών (<em>216 έτη</em>) και το Ηλιακό Τετράγωνο (<em>6×6=36 & 666</em>), συντεθειμένη με τη βοήθεια του Gemini (Τ.Ν. ΙΩΑΝΝΗΣ 1.0).
+              την περίοδο μετενσάρκωσης των ψυχών (<em>216 έτη</em>) και το Ηλιακό Τετράγωνο (<em>6×6=36 & 666</em>).
             </p>
           </div>
 
@@ -329,7 +326,7 @@ export const PsychogonicHistoricalContext: React.FC = () => {
               className="px-4 py-2.5 rounded-2xl text-xs font-serif font-bold bg-[#1e1309] hover:bg-[#2c1b0d] text-[#ebd8c5] border border-[#3b2713] transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[#ffd700] ${isLoading ? "animate-spin" : ""}`} />
-              <span>{isLoading ? "Σύνθεση σε εξέλιξη..." : "Ανανέωση με Gemini"}</span>
+              <span>{isLoading ? "Φόρτωση σε εξέλιξη..." : "Ανανέωση Ανάλυσης"}</span>
             </button>
           </div>
         </div>
@@ -395,7 +392,7 @@ export const PsychogonicHistoricalContext: React.FC = () => {
             Επιλέξτε Θεματική Εστίαση για Ανάλυση:
           </label>
           <span className="text-xs font-mono text-[#ffd700]">
-            Μοντέλο: {modelUsed}
+            Πηγή: Φιλοσοφικό Αρχείο
           </span>
         </div>
 
@@ -474,7 +471,7 @@ export const PsychogonicHistoricalContext: React.FC = () => {
             </div>
             <div className="space-y-1">
               <p className="text-sm font-serif font-bold text-[#ffd700]">
-                Η «Τ.Ν. ΙΩΑΝΝΗΣ 1.0» συνθέτει την ιστορική ανάλυση...
+                Φόρτωση της ιστορικής ανάλυσης...
               </p>
               <p className="text-xs text-[#8c7a68]">
                 Ανασκόπηση πλατωνικών διαλόγων, πυθαγόρειων θραυσμάτων και νεοπλατωνικών σχολίων

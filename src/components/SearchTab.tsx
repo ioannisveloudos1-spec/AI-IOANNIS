@@ -76,7 +76,7 @@ import {
 
 interface SearchTabProps {
   onSaveItem: (item: Omit<SavedIsopsephyItem, "id" | "createdAt">) => void;
-  onOpenAiModal: (text: string, number: number, words: string[]) => void;
+  onOpenAiModal?: (text: string, number: number, words: string[]) => void;
   savedItems: SavedIsopsephyItem[];
 }
 
@@ -272,7 +272,7 @@ export const SearchTab: React.FC<SearchTabProps> = ({
     try {
       const res = await fetchOnlineTranslation(inputText, direction);
       setTranslatedResult(res.translation);
-      setTranslationModelUsed(res.modelUsed || "Τ.Ν. ΙΩΑΝΝΗΣ 1.0");
+      setTranslationModelUsed(res.modelUsed || "Αυτόματη Μετάφραση");
     } catch {
       // Fallback to local dictionary
       if (direction === "en_to_el") {
@@ -1486,10 +1486,10 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                 <div className="py-12 text-center space-y-3">
                   <RefreshCw className="w-8 h-8 text-amber-400 animate-spin mx-auto" />
                   <p className="text-sm font-serif font-bold text-amber-200">
-                    Μετάφραση σε εξέλιξη μέσω της Τ.Ν. ΙΩΑΝΝΗΣ...
+                    Μετάφραση σε εξέλιξη...
                   </p>
                   <p className="text-xs text-[#8c7e6c]">
-                    Απόδοση όρων & προτάσεων με λεξικό και τεχνητή νοημοσύνη.
+                    Απόδοση όρων & προτάσεων με λεξικό και αυτόματη μετάφραση.
                   </p>
                 </div>
               ) : translatedResult ? (
@@ -2927,16 +2927,18 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                           {copiedId === `list-${idx}` ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                         </button>
 
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenAiModal(w.rawWord, w.value, [w.rawWord]);
-                          }}
-                          className="p-1.5 rounded-lg bg-[#271e14] hover:bg-[#382b1c] text-[#f5ecd8] border border-[#c89b3c]/40 text-xs transition-colors"
-                          title="AI Ερμηνεία"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-[#e6c670]" />
-                        </button>
+                        {onOpenAiModal && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenAiModal(w.rawWord, w.value, [w.rawWord]);
+                            }}
+                            className="p-1.5 rounded-lg bg-[#271e14] hover:bg-[#382b1c] text-[#f5ecd8] border border-[#c89b3c]/40 text-xs transition-colors"
+                            title="AI Ερμηνεία"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-[#e6c670]" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -3075,13 +3077,15 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                 <span>Αποθήκευση Λέξης</span>
               </button>
 
-              <button
-                onClick={() => onOpenAiModal(selectedWordObj.rawWord, selectedWordObj.value, [selectedWordObj.rawWord])}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2e2316] hover:bg-[#3f2f1d] text-xs font-serif text-[#f5ecd8] border border-[#c89b3c]/50"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#e6c670]" />
-                <span>AI Ερμηνεία</span>
-              </button>
+              {onOpenAiModal && (
+                <button
+                  onClick={() => onOpenAiModal(selectedWordObj.rawWord, selectedWordObj.value, [selectedWordObj.rawWord])}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2e2316] hover:bg-[#3f2f1d] text-xs font-serif text-[#f5ecd8] border border-[#c89b3c]/50"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#e6c670]" />
+                  <span>AI Ερμηνεία</span>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -3256,13 +3260,15 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                           </button>
                         </div>
 
-                        <button
-                          onClick={() => onOpenAiModal(comboObj.phrase, comboObj.value, comboObj.words.map((w) => w.rawWord))}
-                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#271e14] hover:bg-[#382b1c] text-[#f5ecd8] border border-[#c89b3c]/30 text-xs transition-colors"
-                        >
-                          <Sparkles className="w-3 h-3 text-[#e6c670]" />
-                          <span>AI Ερμηνεία</span>
-                        </button>
+                        {onOpenAiModal && (
+                          <button
+                            onClick={() => onOpenAiModal(comboObj.phrase, comboObj.value, comboObj.words.map((w) => w.rawWord))}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#271e14] hover:bg-[#382b1c] text-[#f5ecd8] border border-[#c89b3c]/30 text-xs transition-colors"
+                          >
+                            <Sparkles className="w-3 h-3 text-[#e6c670]" />
+                            <span>AI Ερμηνεία</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -3495,13 +3501,15 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                           </button>
                         </div>
 
-                        <button
-                          onClick={() => onOpenAiModal(comboObj.fullPhrase, comboObj.totalValue, [comboObj.seedPhrase, ...comboObj.textWords.map((w) => w.rawWord)])}
-                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#091f35] hover:bg-[#103254] text-cyan-100 border border-cyan-400/50 text-xs font-serif font-bold transition-colors cursor-pointer"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                          <span>AI Ερμηνεία</span>
-                        </button>
+                        {onOpenAiModal && (
+                          <button
+                            onClick={() => onOpenAiModal(comboObj.fullPhrase, comboObj.totalValue, [comboObj.seedPhrase, ...comboObj.textWords.map((w) => w.rawWord)])}
+                            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#091f35] hover:bg-[#103254] text-cyan-100 border border-cyan-400/50 text-xs font-serif font-bold transition-colors cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                            <span>AI Ερμηνεία</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -3837,14 +3845,16 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                           </div>
 
                           {/* AI Interpretation */}
-                          <button
-                            type="button"
-                            onClick={() => onOpenAiModal(sentenceObj.text, sentenceObj.value, sentenceObj.words.map((w) => w.rawWord))}
-                            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#24190d] hover:bg-[#382613] text-amber-200 border border-amber-500/40 text-xs font-serif font-bold transition-colors cursor-pointer"
-                          >
-                            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                            <span>✨ AI Ερμηνεία Πρότασης</span>
-                          </button>
+                          {onOpenAiModal && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenAiModal(sentenceObj.text, sentenceObj.value, sentenceObj.words.map((w) => w.rawWord))}
+                              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#24190d] hover:bg-[#382613] text-amber-200 border border-amber-500/40 text-xs font-serif font-bold transition-colors cursor-pointer"
+                            >
+                              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                              <span>✨ AI Ερμηνεία Πρότασης</span>
+                            </button>
+                          )}
                         </div>
 
                       </div>
@@ -3980,13 +3990,15 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                             </button>
                           </div>
 
-                          <button
-                            onClick={() => onOpenAiModal(wordObj.rawWord, wordObj.value, [wordObj.rawWord])}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#271e14] hover:bg-[#382b1c] text-[#f5ecd8] border border-[#c89b3c]/30 text-xs transition-colors"
-                          >
-                            <Sparkles className="w-3 h-3 text-[#e6c670]" />
-                            <span>AI Ερμηνεία</span>
-                          </button>
+                          {onOpenAiModal && (
+                            <button
+                              onClick={() => onOpenAiModal(wordObj.rawWord, wordObj.value, [wordObj.rawWord])}
+                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#271e14] hover:bg-[#382b1c] text-[#f5ecd8] border border-[#c89b3c]/30 text-xs transition-colors"
+                            >
+                              <Sparkles className="w-3 h-3 text-[#e6c670]" />
+                              <span>AI Ερμηνεία</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -4095,13 +4107,15 @@ export const SearchTab: React.FC<SearchTabProps> = ({
                             </button>
                           </div>
 
-                          <button
-                            onClick={() => onOpenAiModal(phraseObj.phrase, phraseObj.value, phraseObj.words.map((w) => w.rawWord))}
-                            className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#271e14] hover:bg-[#382b1c] text-[#f5ecd8] border border-[#c89b3c]/30 text-xs transition-colors"
-                          >
-                            <Sparkles className="w-3.5 h-3.5 text-[#e6c670]" />
-                            <span>AI Ερμηνεία</span>
-                          </button>
+                          {onOpenAiModal && (
+                            <button
+                              onClick={() => onOpenAiModal(phraseObj.phrase, phraseObj.value, phraseObj.words.map((w) => w.rawWord))}
+                              className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#271e14] hover:bg-[#382b1c] text-[#f5ecd8] border border-[#c89b3c]/30 text-xs transition-colors"
+                            >
+                              <Sparkles className="w-3.5 h-3.5 text-[#e6c670]" />
+                              <span>AI Ερμηνεία</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     );

@@ -27,7 +27,7 @@ import {
 interface AnagramsTabProps {
   savedItems: SavedIsopsephyItem[];
   onSaveItem: (item: Omit<SavedIsopsephyItem, "id" | "createdAt">) => void;
-  onOpenAiModal: (text: string, number: number, words: string[]) => void;
+  onOpenAiModal?: (text: string, number: number, words: string[]) => void;
 }
 
 const PRESET_WORDS = [
@@ -93,13 +93,15 @@ export const AnagramsTab: React.FC<AnagramsTabProps> = ({
             </p>
           </div>
 
-          <button
-            onClick={() => onOpenAiModal(cleanWord, isopsephyVal, [cleanWord])}
-            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#8a6825] to-[#c89b3c] hover:from-[#9c762b] hover:to-[#dbaa45] text-black font-serif font-bold text-xs shadow-lg shadow-[#c89b3c]/20 transition-all shrink-0 cursor-pointer"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>AI Ανάλυση Matrix</span>
-          </button>
+          {onOpenAiModal && (
+            <button
+              onClick={() => onOpenAiModal(cleanWord, isopsephyVal, [cleanWord])}
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#8a6825] to-[#c89b3c] hover:from-[#9c762b] hover:to-[#dbaa45] text-black font-serif font-bold text-xs shadow-lg shadow-[#c89b3c]/20 transition-all shrink-0 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>AI Ανάλυση Matrix</span>
+            </button>
+          )}
         </div>
 
         {/* Preset Chips */}

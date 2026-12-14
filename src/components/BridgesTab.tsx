@@ -49,7 +49,7 @@ import {
 interface BridgesTabProps {
   savedItems: SavedIsopsephyItem[];
   onSaveItem: (item: Omit<SavedIsopsephyItem, "id" | "createdAt">) => void;
-  onOpenAiModal: (text: string, number: number, words: string[]) => void;
+  onOpenAiModal?: (text: string, number: number, words: string[]) => void;
 }
 
 const PRESET_PAIRS = [
@@ -639,7 +639,7 @@ export const BridgesTab: React.FC<BridgesTabProps> = ({
                 </div>
               </div>
             </div>
-            {crossGreekAnalysis.val === crossEnglishAnalysis.sum && (
+            {crossGreekAnalysis.val === crossEnglishAnalysis.sum && onOpenAiModal && (
               <button
                 onClick={() =>
                   onOpenAiModal(
@@ -920,19 +920,21 @@ export const BridgesTab: React.FC<BridgesTabProps> = ({
                     </div>
 
                     <div className="pt-2 border-t border-[#261e14] flex items-center justify-between">
-                      <button
-                        onClick={() =>
-                          onOpenAiModal(
-                            `Ερμηνεία Ισόψηφης Πρότασης: ${match.fullSentence} (Άθροισμα: ${match.totalSum}, Δομή: ${match.structureLabel})`,
-                            match.totalSum,
-                            match.words.map((w) => w.text)
-                          )
-                        }
-                        className="text-xs text-[#c89b3c] hover:text-[#f4e2b7] font-serif font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>AI Ερμηνεία</span>
-                      </button>
+                      {onOpenAiModal ? (
+                        <button
+                          onClick={() =>
+                            onOpenAiModal(
+                              `Ερμηνεία Ισόψηφης Πρότασης: ${match.fullSentence} (Άθροισμα: ${match.totalSum}, Δομή: ${match.structureLabel})`,
+                              match.totalSum,
+                              match.words.map((w) => w.text)
+                            )
+                          }
+                          className="text-xs text-[#c89b3c] hover:text-[#f4e2b7] font-serif font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>AI Ερμηνεία</span>
+                        </button>
+                      ) : <span />}
 
                       <button
                         onClick={() => {
