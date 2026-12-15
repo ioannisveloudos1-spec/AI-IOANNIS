@@ -29,8 +29,10 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
   });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
 
-  // Check if audio exists and subscribe to global audio
+  // Check if audio exists and subscribe to global audio (once on mount)
   useEffect(() => {
     let isMounted = true;
     async function checkAudio() {
@@ -49,9 +51,9 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
       setAudioProgress({ current: cur, duration: dur });
       setHasCustomAudio(globalAppAudio.hasAudio());
 
-      if (isAudPlaying && phase === "idle") {
+      if (isAudPlaying && phaseRef.current === "idle") {
         setPhase("playing");
-      } else if (!isAudPlaying && phase === "playing") {
+      } else if (!isAudPlaying && phaseRef.current === "playing") {
         setPhase("idle");
       }
     });
@@ -60,7 +62,7 @@ export const PortalGateIntro: React.FC<PortalGateIntroProps> = ({ onEnter }) => 
       isMounted = false;
       unsubscribe();
     };
-  }, [phase]);
+  }, []);
 
   const triggerEntranceSequence = () => {
     setPhase("pressed");

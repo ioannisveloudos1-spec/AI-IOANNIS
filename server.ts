@@ -636,15 +636,15 @@ ${selectedPrompt}
     for (let hop = 0; hop <= maxRedirects; hop++) {
       await validateSafeExternalUrl(currentUrl);
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
       try {
+        timeoutId = setTimeout(() => controller.abort(), timeoutMs);
         const response = await fetch(currentUrl, {
           ...init,
           redirect: "manual",
           signal: controller.signal,
         });
-        clearTimeout(timeoutId);
 
         if (response.status >= 300 && response.status < 400) {
           const location = response.headers.get("location");
@@ -736,8 +736,12 @@ ${selectedPrompt}
           contentType,
         };
       } catch (err) {
-        clearTimeout(timeoutId);
+        if (hop === maxRedirects) {
+          throw err;
+        }
         throw err;
+      } finally {
+        if (timeoutId !== undefined) clearTimeout(timeoutId);
       }
     }
 
@@ -866,13 +870,35 @@ ${selectedPrompt}
     const structuredItems: ExtractedPageResult["structuredItems"] = [];
     const seenPhrases = new Set<string>();
 
-    // Match innermost <tr> rows only (prevents nested outer layout tables from swallowing inner data rows)
-    const trMatches = html.match(/<tr[^>]*>(?:(?!<tr[\s>])[\s\S])*?<\/tr>/gi) || [];
+    // Extract innermost <tr> rows in strict O(N) linear time (avoids nested-table regex backtracking)
+    const trMatches: string[] = [];
+    const htmlLower = html.toLowerCase();
+    let scanPos = 0;
+    while (trMatches.length < 5000) {
+      const trStart = htmlLower.indexOf("<tr", scanPos);
+      if (trStart === -1) break;
+      const afterTagChar = htmlLower[trStart + 3];
+      if (afterTagChar && !/[\s>]/.test(afterTagChar)) {
+        scanPos = trStart + 3;
+        continue;
+      }
+      const trClose = htmlLower.indexOf("</tr>", trStart + 3);
+      if (trClose === -1) break;
+      const nextTrOpen = htmlLower.indexOf("<tr", trStart + 3);
+      if (nextTrOpen !== -1 && nextTrOpen < trClose) {
+        // Skip outer wrapper <tr> and advance to inner <tr>
+        scanPos = nextTrOpen;
+        continue;
+      }
+      trMatches.push(html.slice(trStart, trClose + 5));
+      scanPos = trClose + 5;
+    }
+
     for (const tr of trMatches) {
       if (/<th[\s>]/i.test(tr)) continue;
       if (/__doPostBack\([^)]*'Page\$/i.test(tr)) continue;
 
-      const tdMatches = tr.match(/<td[^>]*>([\s\S]*?)<\/td>/gi);
+      const tdMatches = tr.match(/<td\b[^>]*>[\s\S]*?<\/td>/gi);
       if (!tdMatches || tdMatches.length < 2) continue;
 
       const cellTexts = tdMatches.map((td) =>
@@ -918,7 +944,10 @@ ${selectedPrompt}
       } else {
         const nums = cellTexts
           .slice(1)
-          .map((c) => parseInt(c.replace(/[^\d]/g, ""), 10))
+          .map((c) => {
+            const m = c.match(/\b(\d{1,9})\b/);
+            return m ? parseInt(m[1], 10) : NaN;
+          })
           .filter((n) => !isNaN(n));
         if (nums.length > 0) {
           seenPhrases.add(upper);
@@ -927,6 +956,7 @@ ${selectedPrompt}
             jewish: nums[0],
             english: nums[1] !== undefined ? nums[1] : nums[0],
             simple: nums[2],
+            urlValue: !isNaN(urlNumericValue as number) ? urlNumericValue : undefined,
             sourceUrl: pageUrl,
             sourceTitle: pageTitle,
           });
@@ -1021,14 +1051,44 @@ ${selectedPrompt}
       }
     }
 
+    // Strip script/style/noscript/svg blocks in linear O(N) time (avoids regex backtracking on unclosed tags)
+    const stripBlockTag = (source: string, tagName: string, replacement: string): string => {
+      const openNeedle = `<${tagName}`;
+      const closeNeedle = `</${tagName}>`;
+      const lower = source.toLowerCase();
+      let out = "";
+      let pos = 0;
+      while (pos < source.length) {
+        const idx = lower.indexOf(openNeedle, pos);
+        if (idx === -1) {
+          out += source.slice(pos);
+          break;
+        }
+        const nextChar = lower[idx + openNeedle.length];
+        if (nextChar && !/[\s>]/.test(nextChar)) {
+          out += source.slice(pos, idx + openNeedle.length);
+          pos = idx + openNeedle.length;
+          continue;
+        }
+        out += source.slice(pos, idx) + replacement;
+        const closeIdx = lower.indexOf(closeNeedle, idx + openNeedle.length);
+        if (closeIdx === -1) {
+          break;
+        }
+        pos = closeIdx + closeNeedle.length;
+      }
+      return out;
+    };
+
+    let strippedHtml = html.replace(/<!--[\s\S]*?-->/g, " ");
+    strippedHtml = stripBlockTag(strippedHtml, "script", "\n");
+    strippedHtml = stripBlockTag(strippedHtml, "style", "\n");
+    strippedHtml = stripBlockTag(strippedHtml, "noscript", "\n");
+    strippedHtml = stripBlockTag(strippedHtml, "svg", " ");
+
     // Clean readable text preserving line/sentence breaks across block elements
     const cleanedText = decodeHtmlEntities(
-      html
-        .replace(/<!--[\s\S]*?-->/g, " ")
-        .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "\n")
-        .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "\n")
-        .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, "\n")
-        .replace(/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/gi, " ")
+      strippedHtml
         .replace(/<(?:\/p|\/div|\/li|\/tr|\/td|\/th|\/h[1-6]|\/blockquote|\/section|\/article|br\s*\/?)>/gi, "\n")
         .replace(/<[^>]+>/g, " ")
     )
@@ -1064,7 +1124,7 @@ ${selectedPrompt}
         .map((c) => c.trim())
         .filter((c) => c.length > 0);
       if (cols.length >= 2) {
-        const phrase = cols[0].replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
+        const phrase = cols[0].replace(/\[([^\]]{1,300})\]\([^)]{1,1000}\)/g, "$1").trim();
         if (
           phrase.length >= 2 &&
           !/^(word|phrase|gematria|jewish|english|simple|search|results|---|:---|λέξη|φράση)/i.test(phrase)
@@ -1072,13 +1132,18 @@ ${selectedPrompt}
           const upper = phrase.toUpperCase();
           if (!seen.has(upper)) {
             seen.add(upper);
-            const nums = cols
+            const cleanCols = cols
               .slice(1)
-              .map((c) => parseInt(c.replace(/[^\d]/g, ""), 10))
+              .map((c) => c.replace(/\[([^\]]{1,300})\]\([^)]{1,1000}\)/g, "$1").trim());
+            const nums = cleanCols
+              .map((c) => {
+                const m = c.match(/\b(\d{1,9})\b/);
+                return m ? parseInt(m[1], 10) : NaN;
+              })
               .filter((n) => !isNaN(n));
             structuredItems.push({
               phrase,
-              meaning: nums.length === 0 && cols[1] ? cols[1] : undefined,
+              meaning: nums.length === 0 && cleanCols[0] ? cleanCols[0] : undefined,
               jewish: nums[0],
               english: nums[1] !== undefined ? nums[1] : nums[0],
               simple: nums[2],
@@ -1091,12 +1156,14 @@ ${selectedPrompt}
       }
     }
 
-    // Discover same-domain markdown links [text](url)
+    // Discover same-domain markdown links [text](url) or [text](url "title") and ?page=N pagination
     const discoveredLinksSet = new Set<string>();
+    const paginationMap = new Map<number, string>();
+    let totalQueryPagesDetected = 1;
     try {
       const baseParsed = new URL(pageUrl);
       const baseDomain = normalizeDomainHost(baseParsed.hostname);
-      const mdLinks = markdown.matchAll(/\[[^\]]*\]\((https?:\/\/(?:[^()\s]+|\([^()\s]*\))+)\)/gi);
+      const mdLinks = markdown.matchAll(/\[[^\]]{0,300}\]\((https?:\/\/[^\s)]{1,1000})(?:\s+"[^"]{0,300}")?\)/gi);
       for (const m of mdLinks) {
         try {
           const resolved = new URL(m[1]);
@@ -1118,7 +1185,20 @@ ${selectedPrompt}
           ) {
             continue;
           }
-          discoveredLinksSet.add(resolved.toString());
+          const normalizedUrl = resolved.toString();
+          discoveredLinksSet.add(normalizedUrl);
+
+          const pageParam =
+            resolved.searchParams.get("page") ||
+            resolved.searchParams.get("p") ||
+            resolved.pathname.match(/\/page\/(\d+)\/?$/i)?.[1];
+          if (pageParam) {
+            const pNum = parseInt(pageParam, 10);
+            if (!isNaN(pNum) && pNum > 0) {
+              if (!paginationMap.has(pNum)) paginationMap.set(pNum, normalizedUrl);
+              if (pNum > totalQueryPagesDetected) totalQueryPagesDetected = pNum;
+            }
+          }
         } catch {
           // ignore
         }
@@ -1128,8 +1208,8 @@ ${selectedPrompt}
     }
 
     const cleanedMarkdownText = markdown
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-      .replace(/\[([^\]]+)\]\((?:[^()\s]+|\([^()\s]*\))+\)/g, "$1")
+      .replace(/!\[[^\]]{0,300}\]\([^)]{0,1000}\)/g, " ")
+      .replace(/\[([^\]]{1,300})\]\([^\s)]{1,1000}(?:\s+"[^"]{0,300}")?\)/g, "$1")
       .replace(/^https?:\/\/\S+$/gm, " ")
       .trim();
 
@@ -1140,8 +1220,10 @@ ${selectedPrompt}
       structuredItems,
       cleanedText: cleanedMarkdownText,
       discoveredLinks: Array.from(discoveredLinksSet).slice(0, 250),
-      paginationLinks: [],
-      totalQueryPagesDetected: 1,
+      paginationLinks: Array.from(paginationMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([page, u]) => ({ page, url: u })),
+      totalQueryPagesDetected,
     };
   }
 
@@ -1170,32 +1252,56 @@ ${selectedPrompt}
       const isGematrix = /gematrix\.org/i.test(seedUrl);
       const isArithmosofia = /arithmosofia\.com/i.test(seedUrl);
 
+      let directBlockedByOrigin = isGematrix;
+
+      const mapWithConcurrency = async <T, R>(
+        items: T[],
+        concurrency: number,
+        fn: (item: T) => Promise<R>
+      ): Promise<R[]> => {
+        const results: R[] = new Array(items.length);
+        let idx = 0;
+        const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+          while (idx < items.length) {
+            const current = idx++;
+            results[current] = await fn(items[current]);
+          }
+        });
+        await Promise.all(workers);
+        return results;
+      };
+
       const fetchSinglePage = async (
         pageUrl: string
       ): Promise<{ content: string; isMarkdown: boolean; finalUrl: string } | null> => {
-        // Tier 1: Direct SSRF-safe fetch with full browser headers
-        try {
-          const response = await safeFetchExternal(
-            pageUrl,
-            {
-              method: "GET",
-              headers: {
-                "User-Agent": BROWSER_USER_AGENT,
-                Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7",
-                "Accept-Language": "el-GR,el;q=0.9,en-US;q=0.8,en;q=0.7",
-                "Cache-Control": "no-cache",
+        // Tier 1: Direct SSRF-safe fetch with full browser headers (skipped if origin already returned 403/429)
+        if (!directBlockedByOrigin) {
+          try {
+            const response = await safeFetchExternal(
+              pageUrl,
+              {
+                method: "GET",
+                headers: {
+                  "User-Agent": BROWSER_USER_AGENT,
+                  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7",
+                  "Accept-Language": "el-GR,el;q=0.9,en-US;q=0.8,en;q=0.7",
+                  "Cache-Control": "no-cache",
+                },
               },
-            },
-            10000
-          );
-          if (response.ok && response.text && response.text.length > 120) {
-            return { content: response.text, isMarkdown: false, finalUrl: response.finalUrl };
+              8000
+            );
+            if (response.status === 403 || response.status === 429) {
+              directBlockedByOrigin = true;
+            }
+            if (response.ok && response.text && response.text.length > 120) {
+              return { content: response.text, isMarkdown: false, finalUrl: response.finalUrl };
+            }
+          } catch {
+            // Fall through to Tier 2
           }
-        } catch {
-          // Fall through to Tier 2
         }
 
-        // Tier 2: Jina AI Reader (bypasses Cloudflare / JS-rendered pages)
+        // Tier 2: Jina AI Reader (bypasses Cloudflare / IP limits / JS-rendered pages)
         try {
           const jinaUrl = `https://r.jina.ai/${pageUrl}`;
           const response = await safeFetchExternal(
@@ -1299,15 +1405,13 @@ ${selectedPrompt}
           }
         }
 
-        const results = await Promise.all(
-          batchUrls.map(async (u) => {
-            const fetched = await fetchSinglePage(u);
-            if (!fetched) return null;
-            return fetched.isMarkdown
-              ? extractMarkdownPageData(fetched.content, fetched.finalUrl)
-              : extractHtmlPageData(fetched.content, fetched.finalUrl);
-          })
-        );
+        const results = await mapWithConcurrency(batchUrls, 3, async (u) => {
+          const fetched = await fetchSinglePage(u);
+          if (!fetched) return null;
+          return fetched.isMarkdown
+            ? extractMarkdownPageData(fetched.content, fetched.finalUrl)
+            : extractHtmlPageData(fetched.content, fetched.finalUrl);
+        });
 
         results.forEach((r) => {
           if (r) extractedPages.push(r);
@@ -1450,28 +1554,32 @@ ${selectedPrompt}
             if (hasQueryPagination && crawlMode !== "site") {
               detectedCrawlStrategy = "query-page";
               detectedPagesCount = primaryParsed.totalQueryPagesDetected;
+              hasMorePages = initialPageNum < detectedPagesCount;
 
               if (numPagesToFetch > 1) {
                 const extraUrls: Array<{ page: number; u: string }> = [];
                 for (let p = initialPageNum + 1; p < initialPageNum + numPagesToFetch; p++) {
-                  if (detectedPagesCount > 1 && p > detectedPagesCount && !isGematrix) break;
+                  if (detectedPagesCount > 1 && p > detectedPagesCount) break;
                   const pUrl = new URL(seedUrl);
                   pUrl.searchParams.set("page", String(p));
                   extraUrls.push({ page: p, u: pUrl.toString() });
                 }
 
-                const extraResults = await Promise.all(
-                  extraUrls.map(async ({ page, u }) => {
-                    const fetched = await fetchSinglePage(u);
-                    if (!fetched) return null;
-                    return fetched.isMarkdown
-                      ? extractMarkdownPageData(fetched.content, fetched.finalUrl, page)
-                      : extractHtmlPageData(fetched.content, fetched.finalUrl, page);
-                  })
-                );
+                const extraResults = await mapWithConcurrency(extraUrls, 3, async ({ page, u }) => {
+                  const fetched = await fetchSinglePage(u);
+                  if (!fetched) return null;
+                  const parsed = fetched.isMarkdown
+                    ? extractMarkdownPageData(fetched.content, fetched.finalUrl, page)
+                    : extractHtmlPageData(fetched.content, fetched.finalUrl, page);
+                  if (parsed.totalQueryPagesDetected > detectedPagesCount) {
+                    detectedPagesCount = parsed.totalQueryPagesDetected;
+                  }
+                  return parsed;
+                });
                 extraResults.forEach((r) => {
                   if (r) extractedPages.push(r);
                 });
+                hasMorePages = initialPageNum + numPagesToFetch - 1 < detectedPagesCount;
               }
             } else {
               // General website: return discovered internal links for site-wide BFS crawling!
@@ -1487,15 +1595,13 @@ ${selectedPrompt}
                   .filter((l) => !visited.has(l))
                   .slice(0, numPagesToFetch - 1);
 
-                const extraResults = await Promise.all(
-                  extraLinks.map(async (u) => {
-                    const fetched = await fetchSinglePage(u);
-                    if (!fetched) return null;
-                    return fetched.isMarkdown
-                      ? extractMarkdownPageData(fetched.content, fetched.finalUrl)
-                      : extractHtmlPageData(fetched.content, fetched.finalUrl);
-                  })
-                );
+                const extraResults = await mapWithConcurrency(extraLinks, 3, async (u) => {
+                  const fetched = await fetchSinglePage(u);
+                  if (!fetched) return null;
+                  return fetched.isMarkdown
+                    ? extractMarkdownPageData(fetched.content, fetched.finalUrl)
+                    : extractHtmlPageData(fetched.content, fetched.finalUrl);
+                });
                 extraResults.forEach((r) => {
                   if (r) extractedPages.push(r);
                 });
@@ -2290,8 +2396,13 @@ ${knownIsopsephiesMap[val] ? knownIsopsephiesMap[val].map(m => `- ${m}`).join("\
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
+    const disableHmr = process.env.DISABLE_HMR === "true";
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: disableHmr ? false : undefined,
+        watch: disableHmr ? null : undefined,
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);

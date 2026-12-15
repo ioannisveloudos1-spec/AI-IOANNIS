@@ -1,0 +1,13 @@
+{
+  "appId": "gr.veloudos.lexarithmos",
+  "appName": "Λεξάριθμος",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

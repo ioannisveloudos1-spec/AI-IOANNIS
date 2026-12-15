@@ -989,58 +989,73 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
         setUrlDetectedPages(data.totalPagesDetected);
       }
 
+      const isGematrixSource = Boolean(data.isGematrix) || /gematrix\.org/i.test(fetchUrl);
+      const hasTarget = !isNaN(targetFilterNum) && targetFilterNum > 0;
+
+      const evaluateStructuredItem = (item: any, pUrl: string) => {
+        const phraseUpper = (item.phrase || "").trim().toUpperCase();
+        if (!phraseUpper || isMeaninglessJunk(phraseUpper)) return;
+
+        const hasGreekLetters = /[\u0370-\u03FF\u1F00-\u1FFF]/.test(phraseUpper);
+        let val = 0;
+
+        if (activeSys === NumberingSystem.ENGLISH_BASE6) {
+          val = item.english && item.english > 0 ? item.english : computeWebPhraseIsopsephy(phraseUpper, activeSys);
+          if (hasTarget && val !== targetFilterNum && isGematrixSource) {
+            if (
+              item.jewish === targetFilterNum ||
+              item.simple === targetFilterNum ||
+              item.urlValue === targetFilterNum
+            ) {
+              val = targetFilterNum;
+            }
+          }
+        } else if (activeSys === NumberingSystem.ENGLISH_SIMPLE) {
+          val = item.simple && item.simple > 0 ? item.simple : computeWebPhraseIsopsephy(phraseUpper, activeSys);
+          if (hasTarget && val !== targetFilterNum && isGematrixSource) {
+            if (
+              item.jewish === targetFilterNum ||
+              item.english === targetFilterNum ||
+              item.urlValue === targetFilterNum
+            ) {
+              val = targetFilterNum;
+            }
+          }
+        } else {
+          val = computeWebPhraseIsopsephy(phraseUpper, activeSys);
+          if (hasTarget && val !== targetFilterNum) {
+            if (
+              (isGematrixSource &&
+                !hasGreekLetters &&
+                (item.jewish === targetFilterNum ||
+                  item.english === targetFilterNum ||
+                  item.simple === targetFilterNum ||
+                  item.urlValue === targetFilterNum)) ||
+              (!isGematrixSource && item.urlValue === targetFilterNum)
+            ) {
+              val = targetFilterNum;
+            }
+          }
+        }
+
+        if (val > 0 && (!hasTarget || val === targetFilterNum)) {
+          recordMatch(phraseUpper, val, item.meaning, item.sourceUrl || pUrl);
+        }
+      };
+
       const pagesList = Array.isArray(data.pages) && data.pages.length > 0 ? data.pages : null;
       if (pagesList) {
         for (const page of pagesList) {
           const pUrl = page.url || fetchUrl;
           if (Array.isArray(page.structuredItems) && page.structuredItems.length > 0) {
-            page.structuredItems.forEach((item: any) => {
-              const phraseUpper = (item.phrase || "").trim().toUpperCase();
-              if (!phraseUpper || isMeaninglessJunk(phraseUpper)) return;
-
-              let val = 0;
-              if (activeSys === NumberingSystem.ENGLISH_BASE6) {
-                val = item.english && item.english > 0 ? item.english : computeWebPhraseIsopsephy(phraseUpper, activeSys);
-              } else if (activeSys === NumberingSystem.ENGLISH_SIMPLE) {
-                val = item.simple && item.simple > 0 ? item.simple : computeWebPhraseIsopsephy(phraseUpper, activeSys);
-              } else {
-                val = computeWebPhraseIsopsephy(phraseUpper, activeSys);
-                // If source explicitly lists this entry under ?value=N (e.g. arithmosofia.com) and value matches target
-                if (val !== targetFilterNum && item.urlValue && item.urlValue === targetFilterNum) {
-                  val = item.urlValue;
-                }
-              }
-
-              if (val > 0 && (isNaN(targetFilterNum) || targetFilterNum <= 0 || val === targetFilterNum)) {
-                recordMatch(phraseUpper, val, item.meaning, item.sourceUrl || pUrl);
-              }
-            });
+            page.structuredItems.forEach((item: any) => evaluateStructuredItem(item, pUrl));
           } else if (page.cleanedText) {
             extractMatchingPhrasesFromPageText(page.cleanedText, activeSys, targetFilterNum, pUrl, recordMatch);
           }
         }
       } else {
         if (Array.isArray(data.structuredItems) && data.structuredItems.length > 0) {
-          data.structuredItems.forEach((item: any) => {
-            const phraseUpper = (item.phrase || "").trim().toUpperCase();
-            if (!phraseUpper || isMeaninglessJunk(phraseUpper)) return;
-
-            let val = 0;
-            if (activeSys === NumberingSystem.ENGLISH_BASE6) {
-              val = item.english && item.english > 0 ? item.english : computeWebPhraseIsopsephy(phraseUpper, activeSys);
-            } else if (activeSys === NumberingSystem.ENGLISH_SIMPLE) {
-              val = item.simple && item.simple > 0 ? item.simple : computeWebPhraseIsopsephy(phraseUpper, activeSys);
-            } else {
-              val = computeWebPhraseIsopsephy(phraseUpper, activeSys);
-              if (val !== targetFilterNum && item.urlValue && item.urlValue === targetFilterNum) {
-                val = item.urlValue;
-              }
-            }
-
-            if (val > 0 && (isNaN(targetFilterNum) || targetFilterNum <= 0 || val === targetFilterNum)) {
-              recordMatch(phraseUpper, val, item.meaning, item.sourceUrl || fetchUrl);
-            }
-          });
+          data.structuredItems.forEach((item: any) => evaluateStructuredItem(item, fetchUrl));
         } else if (data.extractedText) {
           extractMatchingPhrasesFromPageText(data.extractedText, activeSys, targetFilterNum, fetchUrl, recordMatch);
         }
@@ -1055,20 +1070,16 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
     try {
       const effectiveMode =
         siteCrawlMode === "single" ? "single" : siteCrawlMode === "pagination" ? "pagination" : "auto";
-      const firstBatchSize =
-        siteCrawlMode === "single"
-          ? 1
-          : siteCrawlMode === "auto"
-          ? Math.min(Math.max(crawlBatchChunkSize, 1), 10)
-          : Math.min(Math.max(crawlBatchChunkSize, 1), requestedEndP - startP + 1);
+      // Probe ONLY the first page initially so the UI jumps past 5% quickly and discovers pagination/links accurately
+      const firstBatchSize = 1;
 
       setCrawlerProgress({
         currentStart: startP,
-        currentEnd: startP + firstBatchSize - 1,
+        currentEnd: startP,
         targetStart: startP,
         targetEnd: siteCrawlMode === "auto" ? maxSitePages : requestedEndP,
         percent: 5,
-        statusText: `Σύνδεση με ${fetchUrl} και ανίχνευση δομής σελίδων...`,
+        statusText: `Σύνδεση με ${fetchUrl} και ανάλυση σελίδας ${startP}...`,
         totalFound: wordFreqMap.size,
       });
 
@@ -1088,6 +1099,13 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
       processFetchedResponse(firstData);
       flushLiveMatches();
 
+      setCrawlerProgress((prev) => ({
+        ...prev,
+        percent: siteCrawlMode === "single" ? 90 : 12,
+        statusText: `Ανακτήθηκε η σελίδα ${startP}. Εντοπίστηκαν ${wordFreqMap.size} λέξεις/φράσεις...`,
+        totalFound: wordFreqMap.size,
+      }));
+
       const strategy = firstData.detectedCrawlStrategy;
 
       if (siteCrawlMode !== "single") {
@@ -1095,11 +1113,11 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
           // Paginated source (e.g. arithmosofia.com or gematrix.org)
           let targetEndPage =
             siteCrawlMode === "auto"
-              ? Math.min(latestHasMore ? maxSitePages : latestDetectedMax, maxSitePages)
+              ? Math.min(latestHasMore ? Math.max(latestDetectedMax, maxSitePages) : latestDetectedMax, maxSitePages)
               : requestedEndP;
 
           let nextPage = startP + (firstData.pagesFetched || firstBatchSize);
-          const chunkSize = Math.min(Math.max(crawlBatchChunkSize, 1), 25);
+          const chunkSize = Math.min(Math.max(crawlBatchChunkSize, 1), 6);
 
           while (nextPage <= targetEndPage && !abortCrawlerRef.current) {
             if (siteCrawlMode === "auto" && !latestHasMore && nextPage > latestDetectedMax) {
@@ -1115,7 +1133,7 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
               currentEnd: batchEnd,
               targetStart: startP,
               targetEnd: targetEndPage,
-              percent: Math.max(10, Math.min(95, pct)),
+              percent: Math.max(12, Math.min(95, pct)),
               statusText: `Σάρωση σελίδων ${nextPage} έως ${batchEnd} (${totalProcessedPages}/${targetEndPage})...`,
               totalFound: wordFreqMap.size,
             });
@@ -1144,7 +1162,7 @@ export const OnlineFinderTab: React.FC<OnlineFinderTabProps> = ({
               break;
             }
             if (nextPage <= targetEndPage && !abortCrawlerRef.current) {
-              await new Promise((r) => setTimeout(r, 150));
+              await new Promise((r) => setTimeout(r, 100));
             }
           }
         } else if (strategy === "site-links") {

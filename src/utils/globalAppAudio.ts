@@ -21,31 +21,47 @@ class GlobalAppAudioManager {
   private listeners: Set<AudioListener> = new Set();
   private hasAudioLoaded: boolean = false;
   private volume: number = 1.0;
+  private initCheckPromise: Promise<boolean> | null = null;
+  private hasCheckedOnce: boolean = false;
 
   constructor() {
     this.initAudioCheck();
   }
 
-  public async initAudioCheck(): Promise<boolean> {
-    try {
-      const local = await getLocalAudioBlob();
-      if (local) {
-        this.hasAudioLoaded = true;
-        this.notifyListeners();
-        return true;
-      }
-      const serverExists = await checkServerAudioStatus();
-      if (serverExists) {
-        this.hasAudioLoaded = true;
-        this.notifyListeners();
-        return true;
-      }
-    } catch (e) {
-      console.warn("Global audio check error:", e);
+  public async initAudioCheck(force = false): Promise<boolean> {
+    if (!force && this.hasCheckedOnce) {
+      return this.hasAudioLoaded;
     }
-    this.hasAudioLoaded = false;
-    this.notifyListeners();
-    return false;
+    if (!force && this.initCheckPromise) {
+      return this.initCheckPromise;
+    }
+    this.initCheckPromise = (async () => {
+      try {
+        const local = await getLocalAudioBlob();
+        if (local) {
+          this.hasAudioLoaded = true;
+          this.hasCheckedOnce = true;
+          this.notifyListeners();
+          return true;
+        }
+        const serverExists = await checkServerAudioStatus();
+        if (serverExists) {
+          this.hasAudioLoaded = true;
+          this.hasCheckedOnce = true;
+          this.notifyListeners();
+          return true;
+        }
+      } catch (e) {
+        console.warn("Global audio check error:", e);
+      }
+      this.hasAudioLoaded = false;
+      this.hasCheckedOnce = true;
+      this.notifyListeners();
+      return false;
+    })().finally(() => {
+      this.initCheckPromise = null;
+    });
+    return this.initCheckPromise;
   }
 
   public subscribe(listener: AudioListener): () => void {

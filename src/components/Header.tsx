@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import appLogoImg from "../assets/images/ego_eimi_logo_1787417709332.jpg";
 import { globalAppAudio } from "../utils/globalAppAudio";
+import { PWAInstallButton } from "./PWAInstallModal";
 
 interface HeaderProps {
   currentTab: TabType;
@@ -430,19 +431,20 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               )}
 
-              {/* PWA Shortcut (if available) */}
+              {/* PWA Shortcut / Offline & APK Guide */}
               {onOpenInstallModal && (
                 <button
                   type="button"
                   onClick={onOpenInstallModal}
                   id="header-install-shortcut-btn"
                   className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg sm:rounded-xl border h-8 sm:h-9 ${secondaryBtnClass}`}
-                  title="Προσθήκη Συντόμευσης / Εγκατάσταση στην Επιφάνεια Εργασίας"
+                  title="Εγκατάσταση Offline (PWA) & Οδηγός Android APK"
                 >
                   <Smartphone className={`w-3.5 h-3.5 shrink-0 ${secondaryIconClass}`} />
-                  <span className="text-[11px] sm:text-xs font-sans font-medium whitespace-nowrap">Συντόμευση</span>
+                  <span className="text-[11px] sm:text-xs font-sans font-medium whitespace-nowrap">Offline / APK</span>
                 </button>
               )}
+              <PWAInstallButton onOpenGuide={onOpenInstallModal} />
 
               {/* Persistent Audio Play/Pause Button (MP3 Audio Player) */}
               <button

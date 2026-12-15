@@ -1,33 +1,44 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import { TabType, SavedIsopsephyItem } from "./types";
 import { Header } from "./components/Header";
 import { CalculatorTab } from "./components/CalculatorTab";
-import { SearchTab } from "./components/SearchTab";
-import { GoldenVersesTab } from "./components/GoldenVersesTab";
-import { SolarIotaDanaosTab } from "./components/SolarIotaDanaosTab";
-import { OnlineFinderTab } from "./components/OnlineFinderTab";
-import { CalendarTab } from "./components/CalendarTab";
-import { CosmicJourneyTab } from "./components/cosmic-journey/CosmicJourneyTab";
-import { BridgesTab } from "./components/BridgesTab";
-import { AnagramsTab } from "./components/AnagramsTab";
-import { GrammatariTab } from "./components/GrammatariTab";
-import { IsopsephicGraphTab } from "./components/IsopsephicGraphTab";
-import { VeloudionTab } from "./components/VeloudionTab";
-import { CubeApolloTab } from "./components/CubeApolloTab";
-import { SolarMagicSquareTab } from "./components/SolarMagicSquareTab";
-import { SeedOfLightTab } from "./components/SeedOfLightTab";
-import { EnotheismTab } from "./components/EnotheismTab";
-import { GameTab } from "./components/GameTab";
-import { StatsTab } from "./components/StatsTab";
-import { ArchiveTab } from "./components/ArchiveTab";
-import { GuideTab } from "./components/GuideTab";
-import { EuropeTab } from "./components/EuropeTab";
-import { AcousticSynthesizerTab } from "./components/AcousticSynthesizerTab";
-import { AllTabsPortalTab } from "./components/AllTabsPortalTab";
-import { ExportReportModal } from "./components/ExportReportModal";
 import { PortalGateIntro } from "./components/PortalGateIntro";
-import { GreekFontSelectorModal } from "./components/GreekFontSelectorModal";
-import { ThemeSelectorModal } from "./components/ThemeSelectorModal";
+
+const lazyNamed = <T extends Record<string, any>, K extends keyof T>(
+  loader: () => Promise<T>,
+  key: K
+) =>
+  React.lazy(() =>
+    loader().then((m) => ({
+      default: m[key] as T[K] extends React.ComponentType<any> ? T[K] : React.ComponentType<any>,
+    }))
+  );
+
+const SearchTab = lazyNamed(() => import("./components/SearchTab"), "SearchTab");
+const GoldenVersesTab = lazyNamed(() => import("./components/GoldenVersesTab"), "GoldenVersesTab");
+const SolarIotaDanaosTab = lazyNamed(() => import("./components/SolarIotaDanaosTab"), "SolarIotaDanaosTab");
+const OnlineFinderTab = lazyNamed(() => import("./components/OnlineFinderTab"), "OnlineFinderTab");
+const CalendarTab = lazyNamed(() => import("./components/CalendarTab"), "CalendarTab");
+const CosmicJourneyTab = lazyNamed(() => import("./components/cosmic-journey/CosmicJourneyTab"), "CosmicJourneyTab");
+const BridgesTab = lazyNamed(() => import("./components/BridgesTab"), "BridgesTab");
+const AnagramsTab = lazyNamed(() => import("./components/AnagramsTab"), "AnagramsTab");
+const GrammatariTab = lazyNamed(() => import("./components/GrammatariTab"), "GrammatariTab");
+const IsopsephicGraphTab = lazyNamed(() => import("./components/IsopsephicGraphTab"), "IsopsephicGraphTab");
+const VeloudionTab = lazyNamed(() => import("./components/VeloudionTab"), "VeloudionTab");
+const CubeApolloTab = lazyNamed(() => import("./components/CubeApolloTab"), "CubeApolloTab");
+const SolarMagicSquareTab = lazyNamed(() => import("./components/SolarMagicSquareTab"), "SolarMagicSquareTab");
+const SeedOfLightTab = lazyNamed(() => import("./components/SeedOfLightTab"), "SeedOfLightTab");
+const EnotheismTab = lazyNamed(() => import("./components/EnotheismTab"), "EnotheismTab");
+const GameTab = lazyNamed(() => import("./components/GameTab"), "GameTab");
+const StatsTab = lazyNamed(() => import("./components/StatsTab"), "StatsTab");
+const ArchiveTab = lazyNamed(() => import("./components/ArchiveTab"), "ArchiveTab");
+const GuideTab = lazyNamed(() => import("./components/GuideTab"), "GuideTab");
+const EuropeTab = lazyNamed(() => import("./components/EuropeTab"), "EuropeTab");
+const AcousticSynthesizerTab = lazyNamed(() => import("./components/AcousticSynthesizerTab"), "AcousticSynthesizerTab");
+const AllTabsPortalTab = lazyNamed(() => import("./components/AllTabsPortalTab"), "AllTabsPortalTab");
+const ExportReportModal = lazyNamed(() => import("./components/ExportReportModal"), "ExportReportModal");
+const GreekFontSelectorModal = lazyNamed(() => import("./components/GreekFontSelectorModal"), "GreekFontSelectorModal");
+const ThemeSelectorModal = lazyNamed(() => import("./components/ThemeSelectorModal"), "ThemeSelectorModal");
 import {
   getInitialAncientFont,
   saveAncientFont,
@@ -43,6 +54,7 @@ import { numberToGreekNumeral } from "./utils/isopsephy";
 import { formatEnglishItemWithGreekTranslation } from "./utils/translation";
 import { Calculator, Search, Calendar, Box, BookMarked, Volume2, Pause, Play, Music } from "lucide-react";
 import { globalAppAudio } from "./utils/globalAppAudio";
+import { OfflineIndicator, PWAInstallModal } from "./components/PWAInstallModal";
 
 const LOCAL_STORAGE_KEY = "greek_isopsephy_saved_archive_v3_canonical";
 
@@ -205,6 +217,7 @@ export default function App() {
   // Theme state (5 themes: Classic, Parchment, Solar, Ethereal, Cyber-Tech)
   const [theme, setTheme] = useState<AppTheme>(getInitialTheme);
   const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
+  const [installModalOpen, setInstallModalOpen] = useState<boolean>(false);
 
   // Global Audio state for bottom nav & persistent UI
   const [isAudioPlaying, setIsAudioPlaying] = useState<boolean>(globalAppAudio.isPlaying());
@@ -375,6 +388,7 @@ export default function App() {
         onOpenExportReport={() => setExportReportOpen(true)}
         onOpenFontModal={() => setFontModalOpen(true)}
         onOpenThemeModal={() => setThemeModalOpen(true)}
+        onOpenInstallModal={() => setInstallModalOpen(true)}
         currentFontName={ANCIENT_GREEK_FONTS.find((f) => f.id === currentFontId)?.name}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -382,6 +396,14 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-6 lg:px-8 py-4 sm:py-8 overflow-x-hidden">
+        <Suspense
+          fallback={
+            <div className="flex flex-col items-center justify-center py-20 gap-3 text-center font-serif">
+              <div className="w-8 h-8 border-2 border-[#c89b3c] border-t-transparent rounded-full animate-spin" />
+              <p className="text-sm opacity-80">Φόρτωση καρτέλας...</p>
+            </div>
+          }
+        >
         {currentTab === "all-tabs" && (
           <AllTabsPortalTab
             currentTab={currentTab}
@@ -561,6 +583,7 @@ export default function App() {
         )}
 
         {currentTab === "guide" && <GuideTab />}
+        </Suspense>
       </main>
 
       {/* Footer */}
@@ -621,28 +644,33 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Export Report Research Modal */}
-      <ExportReportModal
-        isOpen={exportReportOpen}
-        onClose={() => setExportReportOpen(false)}
-        savedItems={savedItems}
-      />
+      <Suspense fallback={null}>
+        {exportReportOpen && (
+          <ExportReportModal
+            isOpen={exportReportOpen}
+            onClose={() => setExportReportOpen(false)}
+            savedItems={savedItems}
+          />
+        )}
 
-      {/* Ancient Greek Font Selector Modal */}
-      <GreekFontSelectorModal
-        isOpen={fontModalOpen}
-        onClose={() => setFontModalOpen(false)}
-        currentFontId={currentFontId}
-        onSelectFont={handleSelectFont}
-      />
+        {fontModalOpen && (
+          <GreekFontSelectorModal
+            isOpen={fontModalOpen}
+            onClose={() => setFontModalOpen(false)}
+            currentFontId={currentFontId}
+            onSelectFont={handleSelectFont}
+          />
+        )}
 
-      {/* 5-Theme Selector Modal */}
-      <ThemeSelectorModal
-        isOpen={themeModalOpen}
-        onClose={() => setThemeModalOpen(false)}
-        currentTheme={theme}
-        onSelectTheme={handleSelectTheme}
-      />
+        {themeModalOpen && (
+          <ThemeSelectorModal
+            isOpen={themeModalOpen}
+            onClose={() => setThemeModalOpen(false)}
+            currentTheme={theme}
+            onSelectTheme={handleSelectTheme}
+          />
+        )}
+      </Suspense>
 
       {/* Mystical Portal Gate Intro (Lavreion / Velos + Oudos) */}
       {showPortalGate && (
@@ -810,6 +838,12 @@ export default function App() {
           <span>{toastMessage}</span>
         </div>
       )}
+
+      <PWAInstallModal
+        isOpen={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+      />
+      <OfflineIndicator />
 
     </div>
   );

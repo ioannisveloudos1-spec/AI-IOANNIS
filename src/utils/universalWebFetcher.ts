@@ -81,11 +81,12 @@ function normalizeHost(hostname: string): string {
 export function extractStructuredGematriaFromMarkdown(
   markdown: string,
   pageUrl = ""
-): { items: StructuredScrapeItem[]; discoveredLinks: string[] } {
+): { items: StructuredScrapeItem[]; totalPages: number; discoveredLinks: string[] } {
   const items: StructuredScrapeItem[] = [];
   const seen = new Set<string>();
   const urlValMatch = pageUrl.match(/(?:value|word|query)=(\d+)/i);
   const urlValue = urlValMatch ? parseInt(urlValMatch[1], 10) : undefined;
+  let totalPages = 1;
 
   const lines = markdown.split(/\r?\n/);
   for (const line of lines) {
@@ -96,7 +97,7 @@ export function extractStructuredGematriaFromMarkdown(
       .filter((c) => c.length > 0);
 
     if (cols.length >= 2) {
-      const phrase = cols[0].replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
+      const phrase = cols[0].replace(/\[([^\]]{1,300})\]\([^)]{1,1000}\)/g, "$1").trim();
       if (
         phrase.length >= 2 &&
         !/^(word|phrase|gematria|jewish|english|simple|search|results|---|:---|λέξη|φράση)/i.test(phrase)
@@ -104,14 +105,19 @@ export function extractStructuredGematriaFromMarkdown(
         const upper = phrase.toUpperCase();
         if (!seen.has(upper)) {
           seen.add(upper);
-          const nums = cols
+          const cleanCols = cols
             .slice(1)
-            .map((c) => parseInt(c.replace(/[^\d]/g, ""), 10))
+            .map((c) => c.replace(/\[([^\]]{1,300})\]\([^)]{1,1000}\)/g, "$1").trim());
+          const nums = cleanCols
+            .map((c) => {
+              const m = c.match(/\b(\d{1,9})\b/);
+              return m ? parseInt(m[1], 10) : NaN;
+            })
             .filter((n) => !isNaN(n));
 
           items.push({
             phrase,
-            meaning: nums.length === 0 && cols[1] ? cols[1] : undefined,
+            meaning: nums.length === 0 && cleanCols[0] ? cleanCols[0] : undefined,
             jewish: nums[0],
             english: nums[1] !== undefined ? nums[1] : nums[0],
             simple: nums[2],
@@ -124,7 +130,7 @@ export function extractStructuredGematriaFromMarkdown(
   }
 
   // Also parse markdown links: [Phrase](...word=...)
-  const linkRegex = /\[([^\]]+)\]\([^)]*(?:word|query)=[^)]*\)/gi;
+  const linkRegex = /\[([^\]]{1,300})\]\([^)]{0,1000}?(?:word|query)=[^)]{1,500}\)/gi;
   let match;
   while ((match = linkRegex.exec(markdown)) !== null) {
     const rawPhrase = match[1].trim();
@@ -137,13 +143,13 @@ export function extractStructuredGematriaFromMarkdown(
     }
   }
 
-  // Discover same-domain markdown links
+  // Discover same-domain markdown links and ?page=N pagination
   const discoveredLinks: string[] = [];
   if (pageUrl) {
     try {
       const baseHost = normalizeHost(new URL(pageUrl).hostname);
       const seenLinks = new Set<string>();
-      const allMdLinks = markdown.matchAll(/\[[^\]]*\]\((https?:\/\/(?:[^()\s]+|\([^()\s]*\))+)\)/gi);
+      const allMdLinks = markdown.matchAll(/\[[^\]]{0,300}\]\((https?:\/\/[^\s)]{1,1000})(?:\s+"[^"]{0,300}")?\)/gi);
       for (const m of allMdLinks) {
         try {
           const u = new URL(m[1]);
@@ -153,6 +159,11 @@ export function extractStructuredGematriaFromMarkdown(
             if (!seenLinks.has(s)) {
               seenLinks.add(s);
               discoveredLinks.push(s);
+            }
+            const pParam = u.searchParams.get("page") || u.searchParams.get("p");
+            if (pParam) {
+              const pNum = parseInt(pParam, 10);
+              if (!isNaN(pNum) && pNum > totalPages) totalPages = pNum;
             }
           }
         } catch {
@@ -164,7 +175,7 @@ export function extractStructuredGematriaFromMarkdown(
     }
   }
 
-  return { items, discoveredLinks };
+  return { items, totalPages, discoveredLinks };
 }
 
 /**
@@ -210,13 +221,34 @@ export function extractStructuredGematriaFromHtml(
     }
   }
 
-  // 2. Innermost Table Row Parsing (safe with nested layout tables)
-  const trMatches = html.match(/<tr[^>]*>(?:(?!<tr[\s>])[\s\S])*?<\/tr>/gi) || [];
+  // 2. Innermost Table Row Parsing in linear O(N) time
+  const trMatches: string[] = [];
+  const htmlLower = html.toLowerCase();
+  let scanPos = 0;
+  while (trMatches.length < 5000) {
+    const trStart = htmlLower.indexOf("<tr", scanPos);
+    if (trStart === -1) break;
+    const afterChar = htmlLower[trStart + 3];
+    if (afterChar && !/[\s>]/.test(afterChar)) {
+      scanPos = trStart + 3;
+      continue;
+    }
+    const trClose = htmlLower.indexOf("</tr>", trStart + 3);
+    if (trClose === -1) break;
+    const nextTrOpen = htmlLower.indexOf("<tr", trStart + 3);
+    if (nextTrOpen !== -1 && nextTrOpen < trClose) {
+      scanPos = nextTrOpen;
+      continue;
+    }
+    trMatches.push(html.slice(trStart, trClose + 5));
+    scanPos = trClose + 5;
+  }
+
   for (const tr of trMatches) {
     if (/<th[\s>]/i.test(tr)) continue;
     if (/__doPostBack\([^)]*'Page\$/i.test(tr)) continue;
 
-    const tdMatches = tr.match(/<td[^>]*>([\s\S]*?)<\/td>/gi);
+    const tdMatches = tr.match(/<td\b[^>]*>[\s\S]*?<\/td>/gi);
     if (!tdMatches || tdMatches.length < 2) continue;
 
     const cellTexts = tdMatches.map((td) =>
@@ -252,7 +284,10 @@ export function extractStructuredGematriaFromHtml(
     } else {
       const nums = cellTexts
         .slice(1)
-        .map((c) => parseInt(c.replace(/[^\d]/g, ""), 10))
+        .map((c) => {
+          const m = c.match(/\b(\d{1,9})\b/);
+          return m ? parseInt(m[1], 10) : NaN;
+        })
         .filter((n) => !isNaN(n));
       if (nums.length > 0) {
         seenPhrases.add(upper);
@@ -261,6 +296,7 @@ export function extractStructuredGematriaFromHtml(
           jewish: nums[0],
           english: nums[1] !== undefined ? nums[1] : nums[0],
           simple: nums[2],
+          urlValue: !isNaN(urlValue as number) ? urlValue : undefined,
           sourceUrl: targetUrl,
           sourceTitle: title,
         });
@@ -309,13 +345,39 @@ export function extractStructuredGematriaFromHtml(
     // ignore
   }
 
-  // 5. Extract cleaned text preserving sentence/block line breaks
+  // 5. Extract cleaned text preserving sentence/block line breaks in O(N) linear time
+  const stripTagClient = (src: string, tag: string, rep: string): string => {
+    const openNeedle = `<${tag}`;
+    const closeNeedle = `</${tag}>`;
+    const lower = src.toLowerCase();
+    let out = "";
+    let pos = 0;
+    while (pos < src.length) {
+      const idx = lower.indexOf(openNeedle, pos);
+      if (idx === -1) {
+        out += src.slice(pos);
+        break;
+      }
+      const nextChar = lower[idx + openNeedle.length];
+      if (nextChar && !/[\s>]/.test(nextChar)) {
+        out += src.slice(pos, idx + openNeedle.length);
+        pos = idx + openNeedle.length;
+        continue;
+      }
+      out += src.slice(pos, idx) + rep;
+      const closeIdx = lower.indexOf(closeNeedle, idx + openNeedle.length);
+      if (closeIdx === -1) break;
+      pos = closeIdx + closeNeedle.length;
+    }
+    return out;
+  };
+  let strippedHtml = html.replace(/<!--[\s\S]*?-->/g, " ");
+  strippedHtml = stripTagClient(strippedHtml, "script", "\n");
+  strippedHtml = stripTagClient(strippedHtml, "style", "\n");
+  strippedHtml = stripTagClient(strippedHtml, "noscript", "\n");
+
   const cleanedText = decodeHtmlEntitiesClient(
-    html
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "\n")
-      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "\n")
-      .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, "\n")
+    strippedHtml
       .replace(/<(?:\/p|\/div|\/li|\/tr|\/td|\/th|\/h[1-6]|\/blockquote|\/section|\/article|br\s*\/?)>/gi, "\n")
       .replace(/<[^>]+>/g, " ")
   )
@@ -366,19 +428,22 @@ async function fetchSinglePageResilient(
     const jinaUrl = `https://r.jina.ai/${pageUrl}`;
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), 8500);
-    const res = await fetch(jinaUrl, {
-      headers: {
-        Accept: "text/plain",
-        "X-Return-Format": "markdown",
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(t);
-    if (res.ok) {
-      const text = await res.text();
-      if (text && text.length > 150 && !text.includes("403 Forbidden") && !text.includes("Cloudflare")) {
-        return { text, isMarkdown: true, engine: "Jina AI Web Reader" };
+    try {
+      const res = await fetch(jinaUrl, {
+        headers: {
+          Accept: "text/plain",
+          "X-Return-Format": "markdown",
+        },
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const text = await res.text();
+        if (text && text.length > 150 && !text.includes("403 Forbidden") && !text.includes("Cloudflare")) {
+          return { text, isMarkdown: true, engine: "Jina AI Web Reader" };
+        }
       }
+    } finally {
+      clearTimeout(t);
     }
   } catch {
     // next
@@ -389,26 +454,32 @@ async function fetchSinglePageResilient(
     const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(pageUrl)}`;
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), 7000);
-    const res = await fetch(proxyUrl, { signal: controller.signal });
-    clearTimeout(t);
-    if (res.ok) {
-      const text = await res.text();
-      if (text && text.length > 200) {
-        return { text, isMarkdown: false, engine: "AllOrigins Raw Proxy" };
+    try {
+      const res = await fetch(proxyUrl, { signal: controller.signal });
+      if (res.ok) {
+        const text = await res.text();
+        if (text && text.length > 200) {
+          return { text, isMarkdown: false, engine: "AllOrigins Raw Proxy" };
+        }
       }
+    } finally {
+      clearTimeout(t);
     }
   } catch {
     try {
       const proxyUrlJson = `https://api.allorigins.win/get?url=${encodeURIComponent(pageUrl)}`;
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 7000);
-      const res = await fetch(proxyUrlJson, { signal: controller.signal });
-      clearTimeout(t);
-      if (res.ok) {
-        const json = await res.json();
-        if (json && json.contents && json.contents.length > 200) {
-          return { text: json.contents, isMarkdown: false, engine: "AllOrigins JSON Proxy" };
+      try {
+        const res = await fetch(proxyUrlJson, { signal: controller.signal });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && json.contents && json.contents.length > 200) {
+            return { text: json.contents, isMarkdown: false, engine: "AllOrigins JSON Proxy" };
+          }
         }
+      } finally {
+        clearTimeout(t);
       }
     } catch {
       // next
@@ -420,13 +491,16 @@ async function fetchSinglePageResilient(
     const proxyUrl = `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(pageUrl)}`;
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), 7000);
-    const res = await fetch(proxyUrl, { signal: controller.signal });
-    clearTimeout(t);
-    if (res.ok) {
-      const text = await res.text();
-      if (text && text.length > 200) {
-        return { text, isMarkdown: false, engine: "CodeTabs Proxy" };
+    try {
+      const res = await fetch(proxyUrl, { signal: controller.signal });
+      if (res.ok) {
+        const text = await res.text();
+        if (text && text.length > 200) {
+          return { text, isMarkdown: false, engine: "CodeTabs Proxy" };
+        }
       }
+    } finally {
+      clearTimeout(t);
     }
   } catch {
     // exhausted
@@ -453,22 +527,24 @@ export async function fetchWebPageUniversal(
   // 1. Try Backend First (Express server /api/fetch-web-text)
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45000);
-
-    const backendRes = await fetch("/api/fetch-web-text", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: targetUrl,
-        urls: options?.urls,
-        pagesCount,
-        startPage,
-        crawlMode: options?.crawlMode || "auto",
-      }),
-      signal: controller.signal,
-    }).catch(() => null);
-
-    clearTimeout(timer);
+    const timer = setTimeout(() => controller.abort(), 55000);
+    let backendRes: Response | null = null;
+    try {
+      backendRes = await fetch("/api/fetch-web-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: targetUrl,
+          urls: options?.urls,
+          pagesCount,
+          startPage,
+          crawlMode: options?.crawlMode || "auto",
+        }),
+        signal: controller.signal,
+      }).catch(() => null);
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (backendRes) {
       const data = await backendRes.json().catch(() => null);
@@ -481,6 +557,9 @@ export async function fetchWebPageUniversal(
       if (backendRes.status === 400 && data?.error) {
         return { success: false, error: data.error };
       }
+      if (backendRes.status === 502 && data?.error) {
+        return { success: false, error: data.error };
+      }
     }
   } catch {
     // Backend unavailable (APK / Static SPA) - fall back to client-side proxies
@@ -489,10 +568,11 @@ export async function fetchWebPageUniversal(
   // 2. Client-side Fallback (APK / Static build)
   const urlsToFetch: string[] =
     options?.urls && options.urls.length > 0
-      ? options.urls.slice(0, 10)
+      ? options.urls.slice(0, 4)
       : (() => {
           const list: string[] = [];
-          for (let p = startPage; p < startPage + pagesCount; p++) {
+          const cappedCount = Math.min(Math.max(pagesCount, 1), 4);
+          for (let p = startPage; p < startPage + cappedCount; p++) {
             try {
               const pUrl = new URL(targetUrl);
               if (p > 1 || pUrl.searchParams.has("page")) {
@@ -521,6 +601,9 @@ export async function fetchWebPageUniversal(
 
     if (result.isMarkdown) {
       const parsedMd = extractStructuredGematriaFromMarkdown(result.text, pageUrl);
+      if (parsedMd.totalPages > detectedPages) {
+        detectedPages = parsedMd.totalPages;
+      }
       parsedMd.items.forEach((it) => {
         const upper = it.phrase.toUpperCase();
         if (!seenPhrases.has(upper)) {
@@ -567,7 +650,7 @@ export async function fetchWebPageUniversal(
       success: true,
       totalPagesDetected: Math.max(detectedPages, discoveredLinksSet.size + 1),
       pagesFetched: pages.length,
-      hasMorePages: discoveredLinksSet.size > 0,
+      hasMorePages: startPage + pages.length - 1 < detectedPages || discoveredLinksSet.size > 0,
       detectedCrawlStrategy: isGematrix ? "query-page" : "site-links",
       isGematrix,
       isArithmosofia,
